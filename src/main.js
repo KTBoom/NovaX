@@ -1546,7 +1546,28 @@ function openSshTerminal({ tabId, config, cols = 100, rows = 30 }) {
       sendToRenderer('term:data', { tabId, data: prompts[0].prompt || 'Password: ' });
     });
 
+    const isSftpOnly = String(config.type || '').toLowerCase() === 'sftp';
     client.on('ready', () => {
+      if (isSftpOnly) {
+        client.sftp((err, sftp) => {
+          if (err) {
+            sendToRenderer('term:data', { tabId, data: `\r\n\x1b[31mSFTP error: ${err.message}\x1b[0m\r\n` });
+            sendToRenderer('term:status', { tabId, status: 'error', label: err.message, isSsh: true });
+            finish({ ok: false, error: err.message });
+            return;
+          }
+          entry.sftp = sftp;
+          sendToRenderer('term:status', {
+            tabId,
+            status: 'connected',
+            label: `SFTP ${config.username}@${config.host}:${config.port || 22}`,
+            isSsh: true
+          });
+          finish({ ok: true, mode: 'sftp-only' });
+        });
+        return;
+      }
+
       client.shell({ term: 'xterm-256color', cols, rows }, (err, stream) => {
         if (err) {
           sendToRenderer('term:data', { tabId, data: `\r\n\x1b[31mSSH shell error: ${err.message}\x1b[0m\r\n` });
