@@ -1,0 +1,3060 @@
+const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const net = require('net');
+const crypto = require('crypto');
+const { spawn, exec } = require('child_process');
+const { Client: SshClient } = require('ssh2');
+
+const hostAppDataDir = (() => {
+  try {
+    return app.getPath('appData');
+  } catch {
+    return process.env.APPDATA || os.tmpdir();
+  }
+})();
+
+// In packaged portable builds, keep Electron/Chromium internal cache in OS Temp
+// so no GPUCache / Network / Local Storage folders clutter the .exe directory or host %APPDATA%.
+if (app.isPackaged) {
+  try {
+    const runtimeCacheDir = path.join(os.tmpdir(), 'NovaX_Runtime');
+    fs.mkdirSync(runtimeCacheDir, { recursive: true });
+    app.setPath('userData', runtimeCacheDir);
+    app.setPath('sessionData', runtimeCacheDir);
+  } catch {}
+}
+
+let nodePty = null;
+try {
+  const unpackedPty = path.join(process.resourcesPath || '', 'app.asar.unpacked', 'node_modules', 'node-pty');
+  nodePty = app.isPackaged && fs.existsSync(unpackedPty)
+    ? require(unpackedPty)
+    : require('node-pty');
+} catch (_err) {
+  nodePty = null;
+}
+
+let mainWindow = null;
+const terminals = new Map();
+let lastNetSample = { rx: 0, tx: 0, ts: Date.now() };
+let lastCpuInfo = os.cpus();
+
+function getPortableBaseDir() {
+  if (process.env.NOVAX_PORTABLE_DIR) {
+    return path.resolve(process.env.NOVAX_PORTABLE_DIR);
+  }
+  if (process.env.PORTABLE_EXECUTABLE_DIR) {
+    return path.resolve(process.env.PORTABLE_EXECUTABLE_DIR);
+  }
+  if (app.isPackaged) {
+    return path.dirname(process.execPath);
+  }
+  return path.join(hostAppDataDir, 'NovaX');
+}
+
+function getPreferredIniPath() {
+  return path.join(getPortableBaseDir(), 'NovaX.ini');
+}
+
+function getFallbackIniPath() {
+  return path.join(os.homedir(), 'Documents', 'NovaX', 'NovaX.ini');
+}
+
+function resolvePortableFilePath(rawPath) {
+  if (!rawPath || typeof rawPath !== 'string') return '';
+  const trimmed = rawPath.trim();
+  if (!trimmed) return '';
+  const baseDir = getPortableBaseDir();
+  if (!path.isAbsolute(trimmed)) {
+    const relCandidate = path.resolve(baseDir, trimmed);
+    if (fs.existsSync(relCandidate)) return relCandidate;
+  }
+  if (fs.existsSync(trimmed)) return trimmed;
+  const byNameBesideExe = path.join(baseDir, path.basename(trimmed));
+  if (fs.existsSync(byNameBesideExe)) return byNameBesideExe;
+  const byNameInKeys = path.join(baseDir, 'keys', path.basename(trimmed));
+  if (fs.existsSync(byNameInKeys)) return byNameInKeys;
+  return trimmed;
+}
+
+function createEmptyPortableStore() {
+  return {
+    settings: null,
+    sessions: null,
+    folders: null,
+    folderIcons: null,
+    customIcons: null,
+    sessionPresets: null,
+    lastSessions: null,
+    masterKey: null,
+    credentials: null
+  };
+}
+
+function serializeNovaXIni(store) {
+  const lines = [
+    '; NovaX Portable Configuration',
+    '; Keep NovaX.ini in the same folder as NovaX.exe to carry sessions, settings, themes, and credentials.',
+    '[NovaX]',
+    'version=1',
+    `updatedAt=${new Date().toISOString()}`,
+    ''
+  ];
+
+  const writeObjectEntries = (sectionName, obj) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+    lines.push(`[${sectionName}]`);
+    for (const [k, v] of Object.entries(obj)) {
+      if (v === undefined) continue;
+      const safeKey = String(k).replace(/[\r\n=]/g, '_');
+      lines.push(`${safeKey}=${JSON.stringify(v)}`);
+    }
+    lines.push('');
+  };
+
+  const writeArrayEntries = (sectionName, arr) => {
+    if (!Array.isArray(arr)) return;
+    lines.push(`[${sectionName}]`);
+    lines.push(`count=${arr.length}`);
+    arr.forEach((item, idx) => {
+      lines.push(`item_${idx}=${JSON.stringify(item)}`);
+    });
+    lines.push('');
+  };
+
+  const writePayloadEntry = (sectionName, val) => {
+    if (val === null || val === undefined) return;
+    lines.push(`[${sectionName}]`);
+    lines.push(`data=${JSON.stringify(val)}`);
+    lines.push('');
+  };
+
+  writeObjectEntries('Settings', store.settings);
+  writeArrayEntries('Sessions', store.sessions);
+  writeArrayEntries('Folders', store.folders);
+  writePayloadEntry('FolderIcons', store.folderIcons);
+  writeArrayEntries('CustomIcons', store.customIcons);
+  writePayloadEntry('SessionPresets', store.sessionPresets);
+  writeArrayEntries('LastSessions', store.lastSessions);
+  writePayloadEntry('MasterKey', store.masterKey);
+  writePayloadEntry('Credentials', store.credentials);
+
+  return lines.join('\r\n');
+}
+
+function parseNovaXIni(rawText) {
+  const store = createEmptyPortableStore();
+  if (!rawText || typeof rawText !== 'string') return store;
+
+  const sections = {};
+  let current = '';
+  for (const rawLine of rawText.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith(';') || trimmed.startsWith('#')) continue;
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      current = trimmed.slice(1, -1).trim();
+      if (!sections[current]) sections[current] = [];
+      continue;
+    }
+    if (current) {
+      const eq = rawLine.indexOf('=');
+      if (eq > 0) {
+        const k = rawLine.slice(0, eq).trim();
+        const v = rawLine.slice(eq + 1).trim();
+        sections[current].push([k, v]);
+      }
+    }
+  }
+
+  const parseJsonSafe = (str, fallback = undefined) => {
+    try {
+      return JSON.parse(str);
+    } catch {
+      return fallback;
+    }
+  };
+
+  const readArraySection = (name) => {
+    const entries = sections[name];
+    if (!entries) return null;
+    const items = [];
+    for (const [k, v] of entries) {
+      if (k.startsWith('item_')) {
+        const parsed = parseJsonSafe(v);
+        if (parsed !== undefined) items.push(parsed);
+      }
+    }
+    return items;
+  };
+
+  const readPayloadSection = (name) => {
+    const entries = sections[name];
+    if (!entries) return null;
+    const found = entries.find(([k]) => k === 'data');
+    return found ? parseJsonSafe(found[1], null) : null;
+  };
+
+  if (sections.Settings) {
+    const obj = {};
+    for (const [k, v] of sections.Settings) {
+      obj[k] = parseJsonSafe(v, v);
+    }
+    store.settings = obj;
+  }
+  store.sessions = readArraySection('Sessions');
+  store.folders = readArraySection('Folders');
+  store.folderIcons = readPayloadSection('FolderIcons');
+  store.customIcons = readArraySection('CustomIcons');
+  store.sessionPresets = readPayloadSection('SessionPresets');
+  store.lastSessions = readArraySection('LastSessions');
+  store.masterKey = readPayloadSection('MasterKey');
+  store.credentials = readPayloadSection('Credentials');
+
+  return store;
+}
+
+let portableStoreCache = null;
+let activeIniFilePath = null;
+
+function writePortableStoreToDisk(store) {
+  const serialized = serializeNovaXIni(store);
+  const candidates = [getPreferredIniPath(), getFallbackIniPath()];
+  for (const targetFile of candidates) {
+    try {
+      const dir = path.dirname(targetFile);
+      fs.mkdirSync(dir, { recursive: true });
+      const tmpFile = `${targetFile}.tmp`;
+      try {
+        fs.writeFileSync(tmpFile, serialized, 'utf8');
+        fs.renameSync(tmpFile, targetFile);
+      } catch {
+        try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch {}
+        fs.writeFileSync(targetFile, serialized, 'utf8');
+      }
+      activeIniFilePath = targetFile;
+      return targetFile;
+    } catch {}
+  }
+  return null;
+}
+
+function getPortableStore() {
+  if (portableStoreCache) return portableStoreCache;
+
+  const preferredIni = getPreferredIniPath();
+  const fallbackIni = getFallbackIniPath();
+
+  if (fs.existsSync(preferredIni)) {
+    try {
+      portableStoreCache = parseNovaXIni(fs.readFileSync(preferredIni, 'utf8'));
+      activeIniFilePath = preferredIni;
+      if (ensureStoreSecretsProtected(portableStoreCache)) {
+        writePortableStoreToDisk(portableStoreCache);
+      }
+      return portableStoreCache;
+    } catch {}
+  }
+
+  if (fs.existsSync(fallbackIni)) {
+    try {
+      portableStoreCache = parseNovaXIni(fs.readFileSync(fallbackIni, 'utf8'));
+      activeIniFilePath = fallbackIni;
+      if (ensureStoreSecretsProtected(portableStoreCache)) {
+        writePortableStoreToDisk(portableStoreCache);
+      }
+      return portableStoreCache;
+    } catch {}
+  }
+
+  portableStoreCache = createEmptyPortableStore();
+  portableStoreCache.sessions = [];
+  portableStoreCache.folders = [];
+  portableStoreCache.settings = getDefaultSettings();
+  portableStoreCache.credentials = encryptJsonWithMode([], getPortableVaultKey(), 'portable');
+  writePortableStoreToDisk(portableStoreCache);
+  return portableStoreCache;
+}
+
+const FILE_TO_STORE_KEY = {
+  'sessions.json': 'sessions',
+  'last_sessions.json': 'lastSessions',
+  'folders.json': 'folders',
+  'folder_icons.json': 'folderIcons',
+  'custom_icons.json': 'customIcons',
+  'session_presets.json': 'sessionPresets',
+  'settings.json': 'settings',
+  'master_key.json': 'masterKey',
+  'credentials.json': 'credentials'
+};
+
+function readStoreSection(fileName, getDefaults) {
+  const key = FILE_TO_STORE_KEY[fileName] || fileName;
+  const store = getPortableStore();
+  if (store[key] === null || store[key] === undefined) {
+    const defaults = getDefaults();
+    store[key] = defaults;
+    writePortableStoreToDisk(store);
+    return defaults;
+  }
+  return store[key];
+}
+
+function writeStoreSection(fileName, value) {
+  const key = FILE_TO_STORE_KEY[fileName] || fileName;
+  const store = getPortableStore();
+  store[key] = value;
+  writePortableStoreToDisk(store);
+  return value;
+}
+
+function readJsonList(fileName, getDefaults) {
+  const val = readStoreSection(fileName, getDefaults);
+  return Array.isArray(val) ? val : getDefaults();
+}
+
+function writeJsonList(fileName, list) {
+  writeStoreSection(fileName, Array.isArray(list) ? list : []);
+}
+
+function getDefaultSessions() {
+  return [];
+}
+
+const loadSessions = () => {
+  const rawList = readJsonList('sessions.json', getDefaultSessions);
+  return rawList.map((s) => unprotectSessionSecrets(s));
+};
+const saveSessions = (list) => {
+  const existingRaw = getPortableStore().sessions;
+  const existingMap = new Map(
+    (Array.isArray(existingRaw) ? existingRaw : [])
+      .filter((s) => s && s.id)
+      .map((s) => [s.id, s])
+  );
+  const protectedList = (Array.isArray(list) ? list : []).map((s) =>
+    protectSessionSecrets(s, s?.id ? existingMap.get(s.id) : null)
+  );
+  writeJsonList('sessions.json', protectedList);
+};
+const loadLastSessions = () => readJsonList('last_sessions.json', () => []);
+const saveLastSessions = (list) => {
+  const clean = (Array.isArray(list) ? list : []).map((s) => stripSessionSecrets(s));
+  writeJsonList('last_sessions.json', clean);
+};
+function normalizeFolderPath(raw) {
+  return String(raw || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((seg) => seg.trim())
+    .filter(Boolean)
+    .join('/');
+}
+
+const loadFolders = () => {
+  const saved = readJsonList('folders.json', () => []);
+  const sessions = loadSessions();
+  const merged = new Set();
+  const addWithAncestors = (rawPath) => {
+    const clean = normalizeFolderPath(rawPath);
+    if (!clean) return;
+    const parts = clean.split('/');
+    let acc = '';
+    for (const part of parts) {
+      acc = acc ? `${acc}/${part}` : part;
+      merged.add(acc);
+    }
+  };
+  for (const f of saved) addWithAncestors(f);
+  for (const s of sessions) {
+    if (s.folder) addWithAncestors(s.folder);
+  }
+  return [...merged];
+};
+const saveFolders = (list) => {
+  const normalized = list.map(normalizeFolderPath).filter(Boolean);
+  writeJsonList('folders.json', [...new Set(normalized)]);
+};
+const loadFolderIcons = () => {
+  const parsed = readStoreSection('folder_icons.json', () => ({}));
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+};
+const saveFolderIcons = (map) => {
+  const clean = map && typeof map === 'object' && !Array.isArray(map) ? map : {};
+  writeStoreSection('folder_icons.json', clean);
+  return clean;
+};
+const loadCustomIcons = () => readJsonList('custom_icons.json', () => []);
+const saveCustomIcons = (list) => writeJsonList('custom_icons.json', list);
+function getDefaultCredentials() {
+  return [];
+}
+
+let masterKeyBuffer = null;
+let cachedSettings = null;
+
+const MXTCOLOR_KEYS = [
+  'Black', 'BoldBlack', 'Red', 'BoldRed', 'Green', 'BoldGreen',
+  'Yellow', 'BoldYellow', 'Blue', 'BoldBlue', 'Magenta', 'BoldMagenta',
+  'Cyan', 'BoldCyan', 'White', 'BoldWhite',
+  'ForegroundColour', 'BackgroundColour', 'CursorColour'
+];
+
+function resolveDefaultDocumentsDir() {
+  try {
+    const docs = app.getPath('documents');
+    if (docs && fs.existsSync(docs)) return docs;
+  } catch {}
+  const oneDriveCandidates = [
+    process.env.OneDriveCommercial,
+    process.env.OneDriveConsumer,
+    process.env.OneDrive
+  ]
+    .filter(Boolean)
+    .map((base) => path.join(base, 'Documents'));
+  for (const candidate of oneDriveCandidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  const stdDocs = path.join(os.homedir(), 'Documents');
+  if (fs.existsSync(stdDocs)) return stdDocs;
+  return os.homedir();
+}
+
+function ensureLogDirectoryPrepared(settingsObj) {
+  if (!settingsObj || typeof settingsObj !== 'object') return;
+  const homeDir = (settingsObj.terminalHomeDir || '').trim() || resolveDefaultDocumentsDir();
+  settingsObj.terminalHomeDir = homeDir;
+  const logDir = (settingsObj.logDirectory || '').trim() || path.join(homeDir, 'NovaX_Logs');
+  settingsObj.logDirectory = logDir;
+  if (settingsObj.logTerminalOutput !== false) {
+    try {
+      fs.mkdirSync(logDir, { recursive: true });
+    } catch {}
+  }
+}
+
+function getDefaultTerminalColors() {
+  return {
+    Black: '#1e1e1e',
+    BoldBlack: '#808080',
+    Red: '#ff6060',
+    BoldRed: '#ff8080',
+    Green: '#0eb16c',
+    BoldGreen: '#18ed93',
+    Yellow: '#bebe12',
+    BoldYellow: '#dedc12',
+    Blue: '#1296be',
+    BoldBlue: '#1bbae9',
+    Magenta: '#ff4dff',
+    BoldMagenta: '#ff7dff',
+    Cyan: '#54ccef',
+    BoldCyan: '#8eddf4',
+    White: '#cccccc',
+    BoldWhite: '#cccccc',
+    ForegroundColour: '#ececec',
+    BackgroundColour: '#1e1e1e',
+    CursorColour: '#b4b4c0'
+  };
+}
+
+function parseColorTokenToHex(val) {
+  if (!val) return null;
+  const s = String(val).trim().replace(/^["']|["'],?$/g, '').trim();
+  const rgbMatch = s.match(/^(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})$/);
+  if (rgbMatch) {
+    const [r, g, b] = [rgbMatch[1], rgbMatch[2], rgbMatch[3]].map((n) => Math.max(0, Math.min(255, Number(n))));
+    return `#${[r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+  }
+  const hex6 = s.match(/^#?([0-9a-fA-F]{6})$/);
+  if (hex6) return `#${hex6[1].toLowerCase()}`;
+  const hex3 = s.match(/^#([0-9a-fA-F]{3})$/);
+  if (hex3) {
+    return `#${hex3[1].split('').map((c) => c + c).join('').toLowerCase()}`;
+  }
+  const xrgb = s.match(/^rgb:([0-9a-fA-F]{2,4})\/([0-9a-fA-F]{2,4})\/([0-9a-fA-F]{2,4})$/i);
+  if (xrgb) {
+    return `#${[xrgb[1], xrgb[2], xrgb[3]].map((h) => h.slice(0, 2).toLowerCase()).join('')}`;
+  }
+  return null;
+}
+
+function hexToRgbTriplet(hex) {
+  const clean = parseColorTokenToHex(hex) || '#000000';
+  const r = parseInt(clean.slice(1, 3), 16);
+  const g = parseInt(clean.slice(3, 5), 16);
+  const b = parseInt(clean.slice(5, 7), 16);
+  return `${r},${g},${b}`;
+}
+
+function serializeMxtColors(colors) {
+  const merged = { ...getDefaultTerminalColors(), ...(colors || {}) };
+  const lines = ['[Colors]'];
+  for (const key of MXTCOLOR_KEYS) {
+    lines.push(`${key}=${hexToRgbTriplet(merged[key])}`);
+  }
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+function parseColorThemeContent(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // 1. Try JSON (Windows Terminal / iTerm / NovaX JSON scheme)
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      let obj = JSON.parse(trimmed);
+      if (Array.isArray(obj)) obj = obj[0];
+      else if (obj && Array.isArray(obj.schemes) && obj.schemes.length) obj = obj.schemes[0];
+      if (obj && typeof obj === 'object') {
+        const jsonMap = {
+          Black: obj.Black || obj.black,
+          BoldBlack: obj.BoldBlack || obj.brightBlack,
+          Red: obj.Red || obj.red,
+          BoldRed: obj.BoldRed || obj.brightRed,
+          Green: obj.Green || obj.green,
+          BoldGreen: obj.BoldGreen || obj.brightGreen,
+          Yellow: obj.Yellow || obj.yellow,
+          BoldYellow: obj.BoldYellow || obj.brightYellow,
+          Blue: obj.Blue || obj.blue,
+          BoldBlue: obj.BoldBlue || obj.brightBlue,
+          Magenta: obj.Magenta || obj.purple || obj.magenta,
+          BoldMagenta: obj.BoldMagenta || obj.brightPurple || obj.brightMagenta,
+          Cyan: obj.Cyan || obj.cyan,
+          BoldCyan: obj.BoldCyan || obj.brightCyan,
+          White: obj.White || obj.white,
+          BoldWhite: obj.BoldWhite || obj.brightWhite,
+          ForegroundColour: obj.ForegroundColour || obj.foreground,
+          BackgroundColour: obj.BackgroundColour || obj.background,
+          CursorColour: obj.CursorColour || obj.cursorColor || obj.cursor
+        };
+        const out = { ...getDefaultTerminalColors() };
+        let hits = 0;
+        for (const k of MXTCOLOR_KEYS) {
+          const hex = parseColorTokenToHex(jsonMap[k]);
+          if (hex) {
+            out[k] = hex;
+            hits++;
+          }
+        }
+        if (hits >= 3) return { colors: out, embeddedName: typeof obj.name === 'string' ? obj.name.trim() : '' };
+      }
+    } catch {}
+  }
+
+  // 2. Try .mxtcolors / .ini or Xresources (.xres / .txt)
+  const out = { ...getDefaultTerminalColors() };
+  let hits = 0;
+  const xresIndexMap = [
+    'Black', 'Red', 'Green', 'Yellow', 'Blue', 'Magenta', 'Cyan', 'White',
+    'BoldBlack', 'BoldRed', 'BoldGreen', 'BoldYellow', 'BoldBlue', 'BoldMagenta', 'BoldCyan', 'BoldWhite'
+  ];
+  const keyLookup = new Map(MXTCOLOR_KEYS.map((k) => [k.toLowerCase(), k]));
+  keyLookup.set('foregroundcolor', 'ForegroundColour');
+  keyLookup.set('backgroundcolor', 'BackgroundColour');
+  keyLookup.set('cursorcolor', 'CursorColour');
+
+  for (const rawLine of trimmed.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith(';') || line.startsWith('!') || line.startsWith('[')) continue;
+
+    const eqIdx = line.indexOf('=');
+    if (eqIdx > 0) {
+      const rawKey = line.slice(0, eqIdx).trim().toLowerCase();
+      const rawVal = line.slice(eqIdx + 1).trim();
+      const canonical = keyLookup.get(rawKey);
+      if (canonical) {
+        const hex = parseColorTokenToHex(rawVal);
+        if (hex) {
+          out[canonical] = hex;
+          hits++;
+          continue;
+        }
+      }
+    }
+
+    const colIdx = line.indexOf(':');
+    if (colIdx > 0) {
+      const rawKey = line.slice(0, colIdx).trim().replace(/^[*.]+/, '').replace(/^.*\./, '').toLowerCase();
+      const rawVal = line.slice(colIdx + 1).trim();
+      let canonical = keyLookup.get(rawKey);
+      if (!canonical) {
+        if (rawKey === 'foreground') canonical = 'ForegroundColour';
+        else if (rawKey === 'background') canonical = 'BackgroundColour';
+        else if (rawKey === 'cursorcolor' || rawKey === 'cursor') canonical = 'CursorColour';
+        else if (rawKey === 'purple') canonical = 'Magenta';
+        else if (rawKey === 'brightpurple') canonical = 'BoldMagenta';
+        else {
+          const m = rawKey.match(/^color(\d{1,2})$/);
+          if (m && Number(m[1]) < 16) canonical = xresIndexMap[Number(m[1])];
+          else {
+            const camelMatch = MXTCOLOR_KEYS.find((k) => k.toLowerCase() === rawKey.replace('bright', 'bold'));
+            if (camelMatch) canonical = camelMatch;
+          }
+        }
+      }
+      if (canonical) {
+        const hex = parseColorTokenToHex(rawVal);
+        if (hex) {
+          out[canonical] = hex;
+          hits++;
+        }
+      }
+    }
+  }
+
+  return hits >= 3 ? { colors: out, embeddedName: '' } : null;
+}
+
+function getDefaultSettings() {
+  const defaultHomeDir = resolveDefaultDocumentsDir();
+  return {
+    terminalHomeDir: defaultHomeDir,
+    defaultTextEditor: '<NovaX Text Editor>',
+    defaultShell: 'powershell.exe',
+    fontFamily: 'Consolas',
+    fontSize: 14,
+    colorScheme: 'Dark background / Light text',
+    terminalColors: getDefaultTerminalColors(),
+    cursorType: 'block',
+    boldAsBright: true,
+    customColorThemes: {},
+    scrollback: 5000,
+    cursorBlink: false,
+    syntaxHighlight: 'standard',
+    pasteRightClick: true,
+    pasteWarnMultiline: true,
+    closePrompt: false,
+    logTerminalOutput: true,
+    logDirectory: path.join(defaultHomeDir, 'NovaX_Logs'),
+    logFilename: '<default>',
+    logType: 'printable',
+    backspaceCtrlH: false,
+    useWindowsPath: true,
+    promptType: 'modern',
+    followFolder: true,
+    savePasswordsMode: 'ask',
+    savePassphrases: false,
+    sshEnableBrowser: true,
+    sshAutoSwitchBrowser: true,
+    sshRemoteMonitoring: true,
+    sshPreserveDates: true,
+    sshDefaultLogin: '',
+    sshCompression: false,
+    sshKeepalive: true,
+    sshDisplayBanner: true,
+    osUsername: os.userInfo().username || ''
+  };
+}
+
+function loadSessionPresets() {
+  const parsed = readStoreSection('session_presets.json', () => ({}));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(parsed)) {
+    out[k] = v && typeof v === 'object' ? unprotectSessionSecrets(v) : v;
+  }
+  return out;
+}
+
+function saveAllSessionPresets(presetsObj) {
+  const existingRaw = getPortableStore().sessionPresets || {};
+  const protectedObj = {};
+  for (const [k, v] of Object.entries(presetsObj || {})) {
+    protectedObj[k] = v && typeof v === 'object' ? protectSessionSecrets(v, existingRaw[k]) : v;
+  }
+  writeStoreSection('session_presets.json', protectedObj);
+  return presetsObj;
+}
+
+function saveSessionPreset(type, preset) {
+  const current = loadSessionPresets();
+  if (!type) return current;
+  if (preset === null) {
+    delete current[type];
+  } else {
+    current[type] = preset;
+  }
+  saveAllSessionPresets(current);
+  return current;
+}
+
+function loadSettings() {
+  try {
+    const rawSettings = readStoreSection('settings.json', getDefaultSettings);
+    if (rawSettings && typeof rawSettings === 'object' && !Array.isArray(rawSettings)) {
+      const loaded = { ...getDefaultSettings(), ...rawSettings };
+      if (loaded.terminalHomeDir && !fs.existsSync(loaded.terminalHomeDir)) {
+        loaded.terminalHomeDir = resolveDefaultDocumentsDir();
+      }
+      if (loaded.logDirectory && loaded.logDirectory.endsWith('MobaXterm_Logs') && !fs.existsSync(loaded.logDirectory)) {
+        loaded.logDirectory = path.join(loaded.terminalHomeDir || resolveDefaultDocumentsDir(), 'NovaX_Logs');
+      }
+      loaded.terminalColors = { ...getDefaultTerminalColors(), ...(loaded.terminalColors || {}) };
+      if (!loaded.customColorThemes || typeof loaded.customColorThemes !== 'object' || Array.isArray(loaded.customColorThemes)) {
+        loaded.customColorThemes = {};
+      }
+      ensureLogDirectoryPrepared(loaded);
+      cachedSettings = loaded;
+      return cachedSettings;
+    }
+  } catch {}
+  cachedSettings = getDefaultSettings();
+  ensureLogDirectoryPrepared(cachedSettings);
+  return cachedSettings;
+}
+
+function saveSettings(settings) {
+  const merged = { ...getDefaultSettings(), ...(settings || {}) };
+  ensureLogDirectoryPrepared(merged);
+  writeStoreSection('settings.json', merged);
+  cachedSettings = merged;
+  return merged;
+}
+
+function loadMasterMeta() {
+  const meta = readStoreSection('master_key.json', () => ({ enabled: false }));
+  return meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : { enabled: false };
+}
+
+function saveMasterMeta(meta) {
+  writeStoreSection('master_key.json', meta || { enabled: false });
+}
+
+function deriveMasterKey(password, saltHex) {
+  return crypto.scryptSync(String(password), Buffer.from(saltHex, 'hex'), 32);
+}
+
+function computeVerifierHash(keyBuf) {
+  return crypto.createHmac('sha256', keyBuf).update('mobaxterm-master-verify').digest('hex');
+}
+
+function verifyMasterPassword(password, meta) {
+  if (!meta?.enabled || !meta.salt || !meta.verifierHash) return null;
+  const candidate = deriveMasterKey(password, meta.salt);
+  const candidateHash = computeVerifierHash(candidate);
+  const a = Buffer.from(candidateHash, 'hex');
+  const b = Buffer.from(meta.verifierHash, 'hex');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  return candidate;
+}
+
+let portableVaultKeyCache = null;
+
+function getPortableVaultKey() {
+  if (!portableVaultKeyCache) {
+    // Portable cross-machine AES-256 key so secrets are never stored in plaintext in NovaX.ini
+    portableVaultKeyCache = crypto.scryptSync(
+      'NovaX::PortableVault::v1::8f3c91a4e72b50d6',
+      'novax-ini-secret-salt-2026',
+      32
+    );
+  }
+  return portableVaultKeyCache;
+}
+
+function encryptJson(obj, keyBuf) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', keyBuf, iv);
+  const enc = Buffer.concat([cipher.update(JSON.stringify(obj), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return {
+    encrypted: true,
+    iv: iv.toString('hex'),
+    tag: tag.toString('hex'),
+    data: enc.toString('hex')
+  };
+}
+
+function encryptJsonWithMode(obj, keyBuf, mode) {
+  return { ...encryptJson(obj, keyBuf), mode };
+}
+
+function decryptJson(payload, keyBuf) {
+  const decipher = crypto.createDecipheriv('aes-256-gcm', keyBuf, Buffer.from(payload.iv, 'hex'));
+  decipher.setAuthTag(Buffer.from(payload.tag, 'hex'));
+  const dec = Buffer.concat([decipher.update(Buffer.from(payload.data, 'hex')), decipher.final()]);
+  return JSON.parse(dec.toString('utf8'));
+}
+
+function isEncryptedToken(val) {
+  return typeof val === 'string' && (val.startsWith('ENC1:') || val.startsWith('ENC2:'));
+}
+
+function encryptSecretString(rawVal, existingRawVal = '') {
+  if (rawVal === null || rawVal === undefined) return '';
+  const str = String(rawVal);
+  const meta = getPortableStore().masterKey || { enabled: false };
+  const masterEnabled = Boolean(meta?.enabled);
+
+  // If Master Password is locked and incoming field is empty while disk holds an ENC2 token, preserve it.
+  if (!str) {
+    if (masterEnabled && !masterKeyBuffer && typeof existingRawVal === 'string' && existingRawVal.startsWith('ENC2:')) {
+      return existingRawVal;
+    }
+    return '';
+  }
+
+  // Never double-encrypt a locked ENC2 token
+  if (str.startsWith('ENC2:') && !masterKeyBuffer) {
+    return str;
+  }
+
+  const plain = isEncryptedToken(str) ? decryptSecretString(str) : str;
+  if (!plain) return '';
+
+  const useMaster = masterEnabled && Boolean(masterKeyBuffer);
+  const keyBuf = useMaster ? masterKeyBuffer : getPortableVaultKey();
+  const prefix = useMaster ? 'ENC2' : 'ENC1';
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', keyBuf, iv);
+  const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${prefix}:${iv.toString('base64')}:${tag.toString('base64')}:${enc.toString('base64')}`;
+}
+
+function decryptSecretString(val) {
+  if (typeof val !== 'string' || !val) return '';
+  if (!val.startsWith('ENC1:') && !val.startsWith('ENC2:')) {
+    return val;
+  }
+  const parts = val.split(':');
+  if (parts.length !== 4) return '';
+  const [prefix, ivB64, tagB64, dataB64] = parts;
+  let keyBuf = null;
+  if (prefix === 'ENC1') {
+    keyBuf = getPortableVaultKey();
+  } else if (prefix === 'ENC2') {
+    if (!masterKeyBuffer) return '';
+    keyBuf = masterKeyBuffer;
+  } else {
+    return '';
+  }
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', keyBuf, Buffer.from(ivB64, 'base64'));
+    decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
+    const dec = Buffer.concat([decipher.update(Buffer.from(dataB64, 'base64')), decipher.final()]);
+    return dec.toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+function stripSessionSecrets(session) {
+  if (!session || typeof session !== 'object') return session;
+  const copy = { ...session };
+  delete copy.password;
+  delete copy.passphrase;
+  if (copy.proxy && typeof copy.proxy === 'object') {
+    copy.proxy = { ...copy.proxy };
+    delete copy.proxy.password;
+  }
+  if (Array.isArray(copy.jumpHosts)) {
+    copy.jumpHosts = copy.jumpHosts.map((jh) => {
+      if (!jh || typeof jh !== 'object') return jh;
+      const jc = { ...jh };
+      delete jc.password;
+      delete jc.passphrase;
+      return jc;
+    });
+  }
+  return copy;
+}
+
+function protectSessionSecrets(session, existingRaw = null) {
+  if (!session || typeof session !== 'object') return session;
+  const copy = { ...session };
+  if ('password' in copy || existingRaw?.password) {
+    copy.password = encryptSecretString(copy.password || '', existingRaw?.password || '');
+  }
+  if ('passphrase' in copy || existingRaw?.passphrase) {
+    copy.passphrase = encryptSecretString(copy.passphrase || '', existingRaw?.passphrase || '');
+  }
+  if (copy.proxy && typeof copy.proxy === 'object') {
+    copy.proxy = { ...copy.proxy };
+    if ('password' in copy.proxy || existingRaw?.proxy?.password) {
+      copy.proxy.password = encryptSecretString(copy.proxy.password || '', existingRaw?.proxy?.password || '');
+    }
+  }
+  if (Array.isArray(copy.jumpHosts)) {
+    const rawJumps = Array.isArray(existingRaw?.jumpHosts) ? existingRaw.jumpHosts : [];
+    copy.jumpHosts = copy.jumpHosts.map((jh, idx) => {
+      if (!jh || typeof jh !== 'object') return jh;
+      const jc = { ...jh };
+      const rj = rawJumps[idx] || {};
+      if ('password' in jc || rj.password) {
+        jc.password = encryptSecretString(jc.password || '', rj.password || '');
+      }
+      if ('passphrase' in jc || rj.passphrase) {
+        jc.passphrase = encryptSecretString(jc.passphrase || '', rj.passphrase || '');
+      }
+      return jc;
+    });
+  }
+  return copy;
+}
+
+function unprotectSessionSecrets(session) {
+  if (!session || typeof session !== 'object') return session;
+  const copy = { ...session };
+  if (typeof copy.password === 'string' && copy.password) {
+    copy.password = decryptSecretString(copy.password);
+  }
+  if (typeof copy.passphrase === 'string' && copy.passphrase) {
+    copy.passphrase = decryptSecretString(copy.passphrase);
+  }
+  if (copy.proxy && typeof copy.proxy === 'object') {
+    copy.proxy = { ...copy.proxy };
+    if (typeof copy.proxy.password === 'string' && copy.proxy.password) {
+      copy.proxy.password = decryptSecretString(copy.proxy.password);
+    }
+  }
+  if (Array.isArray(copy.jumpHosts)) {
+    copy.jumpHosts = copy.jumpHosts.map((jh) => {
+      if (!jh || typeof jh !== 'object') return jh;
+      const jc = { ...jh };
+      if (typeof jc.password === 'string' && jc.password) {
+        jc.password = decryptSecretString(jc.password);
+      }
+      if (typeof jc.passphrase === 'string' && jc.passphrase) {
+        jc.passphrase = decryptSecretString(jc.passphrase);
+      }
+      return jc;
+    });
+  }
+  return copy;
+}
+
+function hasPlaintextSessionSecret(obj) {
+  if (!obj || typeof obj !== 'object') return false;
+  const isPlain = (v) => typeof v === 'string' && v.length > 0 && !isEncryptedToken(v);
+  if (isPlain(obj.password) || isPlain(obj.passphrase)) return true;
+  if (obj.proxy && isPlain(obj.proxy.password)) return true;
+  if (Array.isArray(obj.jumpHosts)) {
+    for (const jh of obj.jumpHosts) {
+      if (jh && (isPlain(jh.password) || isPlain(jh.passphrase))) return true;
+    }
+  }
+  return false;
+}
+
+function ensureStoreSecretsProtected(store) {
+  let dirty = false;
+  if (!store || typeof store !== 'object') return false;
+
+  if (Array.isArray(store.sessions)) {
+    store.sessions = store.sessions.map((s) => {
+      if (hasPlaintextSessionSecret(s)) {
+        dirty = true;
+        return protectSessionSecrets(s, s);
+      }
+      return s;
+    });
+  }
+
+  if (store.sessionPresets && typeof store.sessionPresets === 'object' && !Array.isArray(store.sessionPresets)) {
+    for (const [k, v] of Object.entries(store.sessionPresets)) {
+      if (hasPlaintextSessionSecret(v)) {
+        dirty = true;
+        store.sessionPresets[k] = protectSessionSecrets(v, v);
+      }
+    }
+  }
+
+  if (Array.isArray(store.lastSessions)) {
+    const cleaned = store.lastSessions.map((s) => {
+      if (s && (s.password || s.passphrase || s.proxy?.password || (Array.isArray(s.jumpHosts) && s.jumpHosts.some((j) => j?.password || j?.passphrase)))) {
+        dirty = true;
+        return stripSessionSecrets(s);
+      }
+      return s;
+    });
+    store.lastSessions = cleaned;
+  }
+
+  if (Array.isArray(store.credentials)) {
+    store.credentials = encryptJsonWithMode(store.credentials, getPortableVaultKey(), 'portable');
+    dirty = true;
+  }
+
+  return dirty;
+}
+
+function loadCredentials() {
+  try {
+    const raw = readStoreSection('credentials.json', () =>
+      encryptJsonWithMode(getDefaultCredentials(), getPortableVaultKey(), 'portable')
+    );
+    if (raw && raw.encrypted) {
+      if (raw.mode === 'portable') {
+        return decryptJson(raw, getPortableVaultKey());
+      }
+      if (!masterKeyBuffer) return [];
+      return decryptJson(raw, masterKeyBuffer);
+    }
+    if (Array.isArray(raw)) {
+      // Auto-upgrade any legacy plaintext array to portable AES-256-GCM encryption
+      saveCredentials(raw);
+      return raw;
+    }
+    return getDefaultCredentials();
+  } catch {
+    return [];
+  }
+}
+
+function saveCredentials(list) {
+  const cleanList = Array.isArray(list) ? list : [];
+  const meta = loadMasterMeta();
+  if (meta?.enabled) {
+    if (!masterKeyBuffer) {
+      throw new Error('Credentials store is locked. Please unlock with your Master Password.');
+    }
+    writeStoreSection('credentials.json', encryptJsonWithMode(cleanList, masterKeyBuffer, 'master'));
+  } else {
+    writeStoreSection('credentials.json', encryptJsonWithMode(cleanList, getPortableVaultKey(), 'portable'));
+  }
+}
+
+// Serialize/Parse MobaXterm .mxtsessions INI format & JSON
+function serializeMxtSessions(sessions) {
+  const byFolder = new Map();
+  for (const s of sessions) {
+    const folder = normalizeFolderPath(s.folder || '');
+    if (!byFolder.has(folder)) byFolder.set(folder, []);
+    byFolder.get(folder).push(s);
+  }
+
+  const lines = [];
+  let idx = 0;
+  for (const [folder, items] of byFolder.entries()) {
+    const suffix = idx === 0 ? '' : `_${idx}`;
+    lines.push(`[Bookmarks${suffix}]`);
+    lines.push(`SubRep=${folder.replace(/\//g, '\\')}`);
+    lines.push('ImgNum=41');
+    for (const s of items) {
+      const protoCode = s.type === 'local' ? '10' : '0';
+      const hostPart = s.type === 'local' ? (s.shell || 'powershell.exe') : (s.host || '127.0.0.1');
+      const portPart = s.port || 22;
+      const userPart = s.username || '';
+      const cmdPart = s.startupCmd || '';
+      const keyPart = s.privateKeyPath || '';
+      lines.push(`${s.name}=#${protoCode}#0%${hostPart}%${portPart}%${userPart}%%-1%-1%${cmdPart}%${keyPart}%0%0`);
+    }
+    lines.push('');
+    idx++;
+  }
+  return lines.join('\r\n');
+}
+
+function parseImportedSessions(content) {
+  const trimmed = content.trim();
+  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) return parsed;
+  }
+
+  // Parse .mxtsessions INI lines
+  const imported = [];
+  let currentFolder = 'Imported';
+  for (const rawLine of trimmed.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith(';') || line.startsWith('[')) continue;
+    if (line.startsWith('SubRep=')) {
+      currentFolder = line.slice('SubRep='.length).trim() || 'Imported';
+      continue;
+    }
+    if (line.startsWith('ImgNum=')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = line.slice(0, eqIdx).trim();
+    const rhs = line.slice(eqIdx + 1);
+    const parts = rhs.split('%');
+    const isLocal = rhs.includes('#10#') || (parts[1] || '').endsWith('.exe');
+    imported.push({
+      id: `imp-${Date.now()}-${imported.length}`,
+      name,
+      folder: currentFolder,
+      type: isLocal ? 'local' : 'ssh',
+      host: isLocal ? '' : (parts[1] || '127.0.0.1'),
+      port: Number(parts[2]) || 22,
+      username: parts[3] || 'root',
+      startupCmd: parts[7] || '',
+      privateKeyPath: parts[8] || '',
+      shell: isLocal ? (parts[1] || 'powershell.exe') : 'powershell.exe'
+    });
+  }
+  return imported;
+}
+
+function formatMobaLogFilename(template, entry) {
+  const now = new Date();
+  const isLocal = !entry || entry.kind === 'pty' || entry.kind === 'spawn';
+  const sessionType = isLocal ? 'local' : String(entry.config?.type || entry.kind || 'ssh').toLowerCase();
+  const localHost = os.hostname() || 'localhost';
+  const localLogin = os.userInfo().username || 'user';
+  const remoteHost = isLocal ? localHost : (entry.config?.host || 'unknown');
+  const remoteUser = isLocal ? localLogin : (entry.config?.username || localLogin);
+  const defaultPort = sessionType === 'telnet' ? 23 : 22;
+  const remotePort = isLocal ? '0' : String(entry.config?.port || defaultPort);
+  const sessionName = entry?.config?.name || (isLocal ? (entry?.shell || 'Local') : remoteHost);
+
+  const vars = {
+    '&S': sessionType,
+    '&H': remoteHost,
+    '&U': remoteUser,
+    '&P': remotePort,
+    '&Y': String(now.getFullYear()),
+    '&M': String(now.getMonth() + 1).padStart(2, '0'),
+    '&D': String(now.getDate()).padStart(2, '0'),
+    '&T': `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`,
+    '&C': localHost,
+    '&L': localLogin,
+    '&N': sessionName
+  };
+
+  const defaultPattern = '[&S &U@&H] (&Y-&M-&D_&T) &N';
+  const rawTpl = (!template || template === '<default>')
+    ? defaultPattern
+    : template.replace(/<default>/gi, defaultPattern);
+
+  const expanded = rawTpl.replace(/&[SHUPYMDTCLN]/g, (token) => vars[token] ?? token);
+  const sanitized = expanded.replace(/[<>:"/\\|?*]+/g, '_').trim() || 'NovaX_Session';
+  return /\.[a-z0-9]+$/i.test(sanitized) ? sanitized : `${sanitized}.log`;
+}
+
+function appendTerminalLog(tabId, rawData) {
+  try {
+    const s = cachedSettings || loadSettings();
+    if (s.logTerminalOutput === false || !rawData) return;
+    const baseHome = (s.terminalHomeDir || '').trim() || resolveDefaultDocumentsDir();
+    let logDir = (s.logDirectory || '').trim() || path.join(baseHome, 'NovaX_Logs');
+    try {
+      fs.mkdirSync(logDir, { recursive: true });
+    } catch {
+      logDir = path.join(resolveDefaultDocumentsDir(), 'NovaX_Logs');
+      fs.mkdirSync(logDir, { recursive: true });
+    }
+
+    const entry = terminals.get(tabId);
+    let logFile = entry?.logFilePath;
+    if (!logFile) {
+      const fileName = formatMobaLogFilename((s.logFilename || '').trim(), entry);
+      logFile = path.join(logDir, fileName);
+      if (entry) entry.logFilePath = logFile;
+    }
+
+    let content = '';
+    if (s.logType === 'all') {
+      content = String(rawData);
+    } else {
+      const printable = String(rawData).replace(/\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07/g, '');
+      if (s.logType === 'timestamps' && printable) {
+        const now = new Date();
+        const ts = `[${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}] `;
+        let atStart = entry ? entry.logAtLineStart !== false : true;
+        let built = '';
+        for (let i = 0; i < printable.length; i++) {
+          const ch = printable[i];
+          if (atStart && ch !== '\r' && ch !== '\n') {
+            built += ts;
+            atStart = false;
+          }
+          built += ch;
+          if (ch === '\n') {
+            atStart = true;
+          }
+        }
+        if (entry) entry.logAtLineStart = atStart;
+        content = built;
+      } else {
+        content = printable;
+      }
+    }
+    if (content) {
+      fs.appendFile(logFile, content, 'utf8', () => {});
+    }
+  } catch {}
+}
+
+function sendToRenderer(channel, payload) {
+  if (channel === 'term:data' && payload?.data) {
+    appendTerminalLog(payload.tabId, payload.data);
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
+
+function detectCwdFromOutput(tabId, entry, chunkText) {
+  if (!chunkText) return;
+  const clean = chunkText.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
+
+  const winMatch = clean.match(/(?:PS\s+)?([A-Za-z]:\\[^\r\n>]{0,180})>/);
+  if (winMatch && winMatch[1]) {
+    const candidate = winMatch[1].trim();
+    if (candidate && candidate !== entry.cwd) {
+      entry.cwd = candidate;
+      sendToRenderer('term:cwd', { tabId, cwd: candidate });
+    }
+    return;
+  }
+
+  const nixMatch = clean.match(/[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+:([~/][^\r\n$#%]{0,160})[$#%]/);
+  if (nixMatch && nixMatch[1]) {
+    let candidate = nixMatch[1].trim();
+    if (candidate.startsWith('~')) {
+      const home = entry.remoteHome || (entry.config?.username === 'root' ? '/root' : `/home/${entry.config?.username || 'user'}`);
+      candidate = candidate.replace(/^~/, home);
+    }
+    if (candidate && candidate !== entry.cwd) {
+      entry.cwd = candidate;
+      sendToRenderer('term:cwd', { tabId, cwd: candidate });
+    }
+  }
+}
+
+function closeTerminal(tabId) {
+  const entry = terminals.get(tabId);
+  if (!entry) return;
+  terminals.delete(tabId);
+  try {
+    if (Array.isArray(entry.watchedTempFiles)) {
+      for (const tempFile of entry.watchedTempFiles) {
+        try { fs.unwatchFile(tempFile); } catch {}
+      }
+    }
+    if (entry.kind === 'pty' && entry.pty) {
+      entry.pty.kill();
+    } else if (entry.kind === 'spawn' && entry.proc) {
+      entry.proc.kill();
+    } else if (entry.kind === 'ssh') {
+      if (entry.stream) entry.stream.end();
+      if (entry.sftp) entry.sftp.end();
+      if (entry.client) entry.client.end();
+      if (Array.isArray(entry.jumpClients)) {
+        for (const jc of entry.jumpClients) {
+          try { jc.end(); } catch {}
+        }
+      }
+      if (entry.proxySocket) {
+        try { entry.proxySocket.destroy(); } catch {}
+      }
+    } else if (entry.kind === 'telnet') {
+      if (entry.socket) {
+        try { entry.socket.destroy(); } catch {}
+      }
+    }
+  } catch {}
+}
+
+function buildLocalShellLaunch(shell, settings, baseEnv) {
+  const termEnv = { ...baseEnv };
+  if (settings.useWindowsPath === false) {
+    const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+    termEnv.PATH = `${sysRoot}\\System32;${sysRoot};${sysRoot}\\System32\\Wbem;${sysRoot}\\System32\\WindowsPowerShell\\v1.0\\`;
+  }
+  const promptMode = settings.promptType || 'modern';
+  const lower = String(shell || '').toLowerCase();
+  let shellArgs = [];
+
+  if (lower.includes('powershell') || lower.includes('pwsh')) {
+    let psPromptFn;
+    if (promptMode === 'nosep') {
+      psPromptFn = 'function prompt { $e=[char]27; "$e[36m[$env:USERNAME.$env:COMPUTERNAME]$e[0m $e[33m$($executionContext.SessionState.Path.CurrentLocation)>$e[0m " }';
+    } else if (promptMode === 'standard') {
+      psPromptFn = 'function prompt { "`nPS $($executionContext.SessionState.Path.CurrentLocation)> " }';
+    } else {
+      psPromptFn = 'function prompt { $e=[char]27; $t=(Get-Date -Format "HH:mm:ss"); "`n$e[90m[$t]$e[0m $e[36m[$env:USERNAME.$env:COMPUTERNAME]$e[0m $e[33m$($executionContext.SessionState.Path.CurrentLocation)>$e[0m`n$e[32m> $e[0m" }';
+    }
+    shellArgs = ['-NoLogo', '-NoExit', '-Command', psPromptFn];
+  } else if (lower.includes('cmd')) {
+    if (promptMode === 'nosep') {
+      termEnv.PROMPT = '[%USERNAME%.%COMPUTERNAME%] $P$G ';
+    } else if (promptMode === 'standard') {
+      termEnv.PROMPT = '$_$P$G ';
+    } else {
+      termEnv.PROMPT = '$_[$T] [%USERNAME%.%COMPUTERNAME%] $P$G$_$G ';
+    }
+  }
+  return { shellArgs, termEnv };
+}
+
+function openLocalTerminal({ tabId, shell = 'powershell.exe', cwd, cols = 100, rows = 30, startupCmd = '' }) {
+  closeTerminal(tabId);
+  const s = cachedSettings || loadSettings();
+  const preferredHome = (s.terminalHomeDir || '').trim();
+  const fallbackHome = preferredHome && fs.existsSync(preferredHome) ? preferredHome : os.homedir();
+  const workingDir = cwd && fs.existsSync(cwd) ? cwd : fallbackHome;
+  const { shellArgs, termEnv } = buildLocalShellLaunch(shell, s, process.env);
+
+  if (nodePty) {
+    try {
+      const ptyProc = nodePty.spawn(shell, shellArgs, {
+        name: 'xterm-256color',
+        cols,
+        rows,
+        cwd: workingDir,
+        env: termEnv
+      });
+
+      const entry = { kind: 'pty', pty: ptyProc, shell, cwd: workingDir };
+      terminals.set(tabId, entry);
+      sendToRenderer('term:status', { tabId, status: 'connected', label: shell, isSsh: false, cwd: workingDir });
+
+      ptyProc.onData((data) => {
+        sendToRenderer('term:data', { tabId, data });
+        detectCwdFromOutput(tabId, entry, data);
+      });
+
+      ptyProc.onExit(({ exitCode }) => {
+        terminals.delete(tabId);
+        sendToRenderer('term:exit', { tabId, exitCode });
+      });
+
+      if (startupCmd) {
+        setTimeout(() => {
+          try { ptyProc.write(`${startupCmd}\r`); } catch {}
+        }, 400);
+      }
+      return { ok: true, backend: 'node-pty', cwd: workingDir };
+    } catch {}
+  }
+
+  const proc = spawn(shell, shellArgs, {
+    cwd: workingDir,
+    env: termEnv,
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+
+  const entry = { kind: 'spawn', proc, shell, cwd: workingDir };
+  terminals.set(tabId, entry);
+  sendToRenderer('term:status', {
+    tabId,
+    status: 'connected',
+    label: `${shell} (pipe)`,
+    isSsh: false,
+    cwd: workingDir
+  });
+  sendToRenderer('term:data', {
+    tabId,
+    data: `\x1b[36m[NovaX Local Shell] Working directory: ${workingDir}\x1b[0m\r\n`
+  });
+
+  const emitChunk = (chunk) => {
+    const text = chunk.toString('utf8').replace(/\r?\n/g, '\r\n');
+    sendToRenderer('term:data', { tabId, data: text });
+    detectCwdFromOutput(tabId, entry, text);
+  };
+
+  proc.stdout.on('data', emitChunk);
+  proc.stderr.on('data', emitChunk);
+  proc.on('exit', (exitCode) => {
+    terminals.delete(tabId);
+    sendToRenderer('term:exit', { tabId, exitCode: exitCode ?? 0 });
+  });
+  proc.on('error', (err) => {
+    sendToRenderer('term:data', { tabId, data: `\r\n\x1b[31mError: ${err.message}\x1b[0m\r\n` });
+  });
+
+  if (startupCmd && proc.stdin.writable) {
+    setTimeout(() => {
+      try { proc.stdin.write(`${startupCmd}\r\n`); } catch {}
+    }, 400);
+  }
+
+  return { ok: true, backend: 'spawn', cwd: workingDir };
+}
+
+function buildSshConnectOpts(node, resolvedUsername, resolvedPassword) {
+  const s = cachedSettings || loadSettings();
+  const opts = {
+    host: node.host,
+    port: Number(node.port) || 22,
+    username: resolvedUsername || node.username || 'root',
+    readyTimeout: 15000,
+    tryKeyboard: true,
+    compress: node.compression !== undefined ? Boolean(node.compression) : Boolean(s.sshCompression),
+    keepaliveInterval: node.sshKeepalive !== false ? 60000 : 0
+  };
+  const keyPath = resolvePortableFilePath(node.privateKeyPath);
+  const pass = resolvedPassword !== undefined ? resolvedPassword : node.password;
+  if (keyPath && fs.existsSync(keyPath)) {
+    opts.privateKey = fs.readFileSync(keyPath);
+    if (node.passphrase) opts.passphrase = node.passphrase;
+  } else if (pass) {
+    opts.password = pass;
+  }
+  return opts;
+}
+
+function connectOverHttpProxy(proxy, targetHost, targetPort) {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(Number(proxy.port) || 8080, proxy.host, () => {
+      let req = `CONNECT ${targetHost}:${targetPort} HTTP/1.1\r\nHost: ${targetHost}:${targetPort}\r\n`;
+      if (proxy.login) {
+        const token = Buffer.from(`${proxy.login}:${proxy.password || ''}`).toString('base64');
+        req += `Proxy-Authorization: Basic ${token}\r\n`;
+      }
+      req += '\r\n';
+      sock.write(req);
+    });
+    sock.once('data', (chunk) => {
+      const line = chunk.toString('utf8').split('\r\n')[0] || '';
+      if (/^HTTP\/\d\.\d\s+200/i.test(line)) resolve(sock);
+      else {
+        sock.destroy();
+        reject(new Error(`HTTP Proxy error: ${line}`));
+      }
+    });
+    sock.once('error', reject);
+  });
+}
+
+function connectOverSocks5Proxy(proxy, targetHost, targetPort) {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(Number(proxy.port) || 1080, proxy.host, () => {
+      const methods = proxy.login ? Buffer.from([0x05, 0x02, 0x00, 0x02]) : Buffer.from([0x05, 0x01, 0x00]);
+      sock.write(methods);
+    });
+    let stage = 'greeting';
+    const onData = (buf) => {
+      if (stage === 'greeting') {
+        if (buf[0] !== 0x05 || buf[1] === 0xff) {
+          sock.destroy();
+          return reject(new Error('SOCKS5 handshake rejected'));
+        }
+        if (buf[1] === 0x02) {
+          stage = 'auth';
+          const u = Buffer.from(proxy.login || '');
+          const p = Buffer.from(proxy.password || '');
+          sock.write(Buffer.concat([Buffer.from([0x01, u.length]), u, Buffer.from([p.length]), p]));
+        } else {
+          stage = 'connect';
+          const h = Buffer.from(targetHost);
+          const portBuf = Buffer.alloc(2);
+          portBuf.writeUInt16BE(Number(targetPort) || 22);
+          sock.write(Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x03, h.length]), h, portBuf]));
+        }
+      } else if (stage === 'auth') {
+        if (buf[1] !== 0x00) {
+          sock.destroy();
+          return reject(new Error('SOCKS5 authentication failed'));
+        }
+        stage = 'connect';
+        const h = Buffer.from(targetHost);
+        const portBuf = Buffer.alloc(2);
+        portBuf.writeUInt16BE(Number(targetPort) || 22);
+        sock.write(Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x03, h.length]), h, portBuf]));
+      } else if (stage === 'connect') {
+        sock.removeListener('data', onData);
+        if (buf[1] !== 0x00) {
+          sock.destroy();
+          return reject(new Error(`SOCKS5 connect failed (code ${buf[1]})`));
+        }
+        resolve(sock);
+      }
+    };
+    sock.on('data', onData);
+    sock.once('error', reject);
+  });
+}
+
+function forwardThroughSshJump(jumpNode, targetHost, targetPort, jumpClients, sockInput = null) {
+  return new Promise((resolve, reject) => {
+    const jc = new SshClient();
+    jumpClients.push(jc);
+    jc.on('ready', () => {
+      jc.forwardOut('127.0.0.1', 0, targetHost, Number(targetPort) || 22, (err, stream) => {
+        if (err) reject(err);
+        else resolve(stream);
+      });
+    });
+    jc.on('error', reject);
+    const opts = buildSshConnectOpts(jumpNode);
+    if (sockInput) opts.sock = sockInput;
+    jc.connect(opts);
+  });
+}
+
+function openSshTerminal({ tabId, config, cols = 100, rows = 30 }) {
+  closeTerminal(tabId);
+  const client = new SshClient();
+  const entry = {
+    kind: 'ssh',
+    client,
+    stream: null,
+    sftp: null,
+    jumpClients: [],
+    proxySocket: null,
+    config,
+    cwd: config.remoteDir || '.',
+    remoteHome: config.username === 'root' ? '/root' : `/home/${config.username || 'user'}`
+  };
+  terminals.set(tabId, entry);
+
+  sendToRenderer('term:status', {
+    tabId,
+    status: 'connecting',
+    label: `${config.username}@${config.host}:${config.port || 22}`,
+    isSsh: true
+  });
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (!settled) {
+        settled = true;
+        resolve(result);
+      }
+    };
+
+    client.on('banner', (message) => {
+      if (loadSettings().sshDisplayBanner !== false && message) {
+        sendToRenderer('term:data', { tabId, data: `${String(message).replace(/\r?\n/g, '\r\n')}\r\n` });
+      }
+    });
+
+    let kbdAutoPasswordUsed = false;
+    client.on('keyboard-interactive', (_name, instructions, _lang, prompts, finishPrompts) => {
+      if (!Array.isArray(prompts) || prompts.length === 0) {
+        finishPrompts([]);
+        return;
+      }
+      if (instructions && String(instructions).trim()) {
+        sendToRenderer('term:data', { tabId, data: `${String(instructions).replace(/\r?\n/g, '\r\n')}\r\n` });
+      }
+      if (!kbdAutoPasswordUsed && prompts.length === 1 && resolvedPassword) {
+        kbdAutoPasswordUsed = true;
+        finishPrompts([resolvedPassword]);
+        return;
+      }
+      entry.kbdIntPrompt = {
+        prompts,
+        idx: 0,
+        answers: [],
+        buffer: '',
+        finishPrompts
+      };
+      sendToRenderer('term:status', {
+        tabId,
+        status: 'connecting',
+        label: 'Keyboard-interactive authentication...',
+        isSsh: true
+      });
+      sendToRenderer('term:data', { tabId, data: prompts[0].prompt || 'Password: ' });
+    });
+
+    client.on('ready', () => {
+      client.shell({ term: 'xterm-256color', cols, rows }, (err, stream) => {
+        if (err) {
+          sendToRenderer('term:data', { tabId, data: `\r\n\x1b[31mSSH shell error: ${err.message}\x1b[0m\r\n` });
+          sendToRenderer('term:status', { tabId, status: 'error', label: err.message, isSsh: true });
+          finish({ ok: false, error: err.message });
+          return;
+        }
+
+        entry.stream = stream;
+        sendToRenderer('term:status', {
+          tabId,
+          status: 'connected',
+          label: `${config.username}@${config.host}:${config.port || 22}`,
+          isSsh: true
+        });
+
+        if (config.startupCmd) {
+          setTimeout(() => {
+            try { stream.write(`${config.startupCmd}\n`); } catch {}
+          }, 450);
+        }
+
+        stream.on('data', (data) => {
+          const text = data.toString('utf8');
+          sendToRenderer('term:data', { tabId, data: text });
+          detectCwdFromOutput(tabId, entry, text);
+        });
+        stream.stderr.on('data', (data) => {
+          sendToRenderer('term:data', { tabId, data: data.toString('utf8') });
+        });
+        stream.on('close', () => {
+          closeTerminal(tabId);
+          sendToRenderer('term:exit', { tabId, exitCode: 0 });
+        });
+
+        finish({ ok: true });
+      });
+    });
+
+    client.on('error', (err) => {
+      sendToRenderer('term:data', { tabId, data: `\r\n\x1b[31mSSH connection error: ${err.message}\x1b[0m\r\n` });
+      sendToRenderer('term:status', { tabId, status: 'error', label: err.message, isSsh: true });
+      closeTerminal(tabId);
+      finish({ ok: false, error: err.message });
+    });
+
+    client.on('close', () => {
+      if (terminals.has(tabId)) {
+        terminals.delete(tabId);
+        sendToRenderer('term:exit', { tabId, exitCode: 0 });
+      }
+    });
+
+    let resolvedUsername = config.username;
+    let resolvedPassword = config.password;
+    if (config.credentialId) {
+      const cred = loadCredentials().find((c) => c.id === config.credentialId);
+      if (cred) {
+        if (!resolvedUsername) resolvedUsername = cred.username;
+        if (!resolvedPassword) resolvedPassword = cred.password;
+      }
+    }
+
+    const connectOpts = buildSshConnectOpts(config, resolvedUsername, resolvedPassword);
+
+    (async () => {
+      try {
+        let transportSock = null;
+        const hops = Array.isArray(config.jumpHosts) ? config.jumpHosts.filter((h) => h.host) : [];
+
+        // 1. Optional Proxy Layer (SSH forwarding / HTTP / SOCKS5)
+        if (config.proxy && config.proxy.type && config.proxy.type !== 'none' && config.proxy.host) {
+          const firstTarget = hops.length > 0 ? hops[0] : { host: config.host, port: config.port || 22 };
+          sendToRenderer('term:data', { tabId, data: `\x1b[36m[Proxy] Connecting via ${config.proxy.type} (${config.proxy.host}:${config.proxy.port})...\x1b[0m\r\n` });
+          if (config.proxy.type === 'ssh_forwarding') {
+            transportSock = await forwardThroughSshJump(
+              { host: config.proxy.host, port: config.proxy.port || 22, username: config.proxy.login || 'root', password: config.proxy.password || '' },
+              firstTarget.host,
+              firstTarget.port || 22,
+              entry.jumpClients
+            );
+          } else if (config.proxy.type === 'http') {
+            transportSock = await connectOverHttpProxy(config.proxy, firstTarget.host, firstTarget.port || 22);
+            entry.proxySocket = transportSock;
+          } else if (config.proxy.type === 'socks5') {
+            transportSock = await connectOverSocks5Proxy(config.proxy, firstTarget.host, firstTarget.port || 22);
+            entry.proxySocket = transportSock;
+          }
+        }
+
+        // 2. Multi-hop SSH Gateway (Jump Hosts)
+        for (let i = 0; i < hops.length; i++) {
+          const hop = hops[i];
+          const nextTarget = i + 1 < hops.length ? hops[i + 1] : { host: config.host, port: config.port || 22 };
+          sendToRenderer('term:data', { tabId, data: `\x1b[36m[Jump Host ${i + 1}/${hops.length}] Hopping through ${hop.username || 'root'}@${hop.host}:${hop.port || 22}...\x1b[0m\r\n` });
+          transportSock = await forwardThroughSshJump(
+            hop,
+            nextTarget.host,
+            nextTarget.port || 22,
+            entry.jumpClients,
+            transportSock
+          );
+        }
+
+        if (transportSock) connectOpts.sock = transportSock;
+        client.connect(connectOpts);
+      } catch (err) {
+        sendToRenderer('term:data', { tabId, data: `\r\n\x1b[31mGateway/Proxy error: ${err.message}\x1b[0m\r\n` });
+        sendToRenderer('term:status', { tabId, status: 'error', label: err.message, isSsh: true });
+        closeTerminal(tabId);
+        finish({ ok: false, error: err.message });
+      }
+    })();
+  });
+}
+
+function sendTelnetNaws(socket, cols, rows) {
+  if (!socket || socket.destroyed) return;
+  const buf = Buffer.from([
+    255, 250, 31,
+    (cols >> 8) & 0xff, cols & 0xff,
+    (rows >> 8) & 0xff, rows & 0xff,
+    255, 240
+  ]);
+  socket.write(buf);
+}
+
+function openTelnetTerminal({ tabId, config, cols = 100, rows = 30 }) {
+  closeTerminal(tabId);
+  const host = config.host;
+  const port = Number(config.port) || 23;
+  const socket = net.createConnection({ host, port });
+  const entry = {
+    kind: 'telnet',
+    socket,
+    config,
+    cols,
+    rows,
+    nawsEnabled: false
+  };
+  terminals.set(tabId, entry);
+
+  sendToRenderer('term:status', {
+    tabId,
+    status: 'connecting',
+    label: `Telnet ${host}:${port}`,
+    isSsh: false
+  });
+  sendToRenderer('term:data', { tabId, data: `\x1b[36mConnecting via Telnet to ${host}:${port}...\x1b[0m\r\n` });
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (res) => {
+      if (!settled) {
+        settled = true;
+        resolve(res);
+      }
+    };
+
+    socket.on('connect', () => {
+      sendToRenderer('term:status', {
+        tabId,
+        status: 'connected',
+        label: `Telnet ${host}:${port}`,
+        isSsh: false
+      });
+      finish({ ok: true });
+    });
+
+    socket.on('data', (chunk) => {
+      const out = [];
+      let i = 0;
+      while (i < chunk.length) {
+        if (chunk[i] === 255 && i + 1 < chunk.length) {
+          const cmd = chunk[i + 1];
+          if (cmd === 255) {
+            out.push(255);
+            i += 2;
+          } else if (cmd >= 251 && cmd <= 254 && i + 2 < chunk.length) {
+            const opt = chunk[i + 2];
+            if (cmd === 253) { // DO
+              if (opt === 31) {
+                entry.nawsEnabled = true;
+                socket.write(Buffer.from([255, 251, 31]));
+                sendTelnetNaws(socket, entry.cols, entry.rows);
+              } else if (opt === 24 || opt === 1 || opt === 3) {
+                socket.write(Buffer.from([255, 251, opt]));
+              } else {
+                socket.write(Buffer.from([255, 252, opt]));
+              }
+            } else if (cmd === 251) { // WILL
+              if (opt === 1 || opt === 3) {
+                socket.write(Buffer.from([255, 253, opt]));
+              } else {
+                socket.write(Buffer.from([255, 254, opt]));
+              }
+            }
+            i += 3;
+          } else if (cmd === 250) { // SB ... IAC SE
+            let end = i + 2;
+            while (end + 1 < chunk.length && !(chunk[end] === 255 && chunk[end + 1] === 240)) {
+              end++;
+            }
+            if (chunk[i + 2] === 24 && chunk[i + 3] === 1) {
+              const ttype = Buffer.from('xterm-256color', 'ascii');
+              socket.write(Buffer.concat([Buffer.from([255, 250, 24, 0]), ttype, Buffer.from([255, 240])]));
+            }
+            i = end + 2;
+          } else {
+            i += 2;
+          }
+        } else {
+          out.push(chunk[i]);
+          i += 1;
+        }
+      }
+      if (out.length) {
+        sendToRenderer('term:data', { tabId, data: Buffer.from(out).toString('utf8') });
+      }
+    });
+
+    socket.on('error', (err) => {
+      sendToRenderer('term:data', { tabId, data: `\r\n\x1b[31mTelnet error: ${err.message}\x1b[0m\r\n` });
+      sendToRenderer('term:status', { tabId, status: 'error', label: err.message, isSsh: false });
+      finish({ ok: false, error: err.message });
+    });
+
+    socket.on('close', () => {
+      sendToRenderer('term:status', { tabId, status: 'closed', label: 'Telnet disconnected', isSsh: false });
+      sendToRenderer('term:exit', { tabId, code: 0 });
+    });
+  });
+}
+
+function getSftp(tabId) {
+  const entry = terminals.get(tabId);
+  if (!entry || entry.kind !== 'ssh' || !entry.client) {
+    return Promise.reject(new Error('Active tab is not an SSH session.'));
+  }
+  if (entry.sftp) return Promise.resolve(entry.sftp);
+
+  return new Promise((resolve, reject) => {
+    entry.client.sftp((err, sftp) => {
+      if (err) return reject(err);
+      entry.sftp = sftp;
+      resolve(sftp);
+    });
+  });
+}
+
+function isLocalTab(tabId) {
+  const entry = terminals.get(tabId);
+  return !entry || entry.kind !== 'ssh';
+}
+
+function listLocalFiles(dirPath) {
+  const resolved = dirPath && fs.existsSync(dirPath) ? path.resolve(dirPath) : os.homedir();
+  const raw = fs.readdirSync(resolved, { withFileTypes: true });
+  const entries = [];
+  for (const d of raw) {
+    const full = path.join(resolved, d.name);
+    let size = 0;
+    let mtime = 0;
+    try {
+      const st = fs.statSync(full);
+      size = st.size || 0;
+      mtime = st.mtimeMs || 0;
+    } catch {}
+    entries.push({
+      name: d.name,
+      isDir: d.isDirectory(),
+      size,
+      mtime,
+      perms: d.isDirectory() ? 'drwxr-xr-x' : '-rw-r--r--'
+    });
+  }
+  entries.sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1));
+  return { path: resolved, entries, mode: 'local' };
+}
+
+function sampleLocalCpuPercent() {
+  const current = os.cpus();
+  let idleDiff = 0;
+  let totalDiff = 0;
+  for (let i = 0; i < current.length; i++) {
+    const prev = lastCpuInfo[i] || current[i];
+    const cur = current[i];
+    const prevTotal = Object.values(prev.times).reduce((a, b) => a + b, 0);
+    const curTotal = Object.values(cur.times).reduce((a, b) => a + b, 0);
+    idleDiff += cur.times.idle - prev.times.idle;
+    totalDiff += curTotal - prevTotal;
+  }
+  lastCpuInfo = current;
+  if (totalDiff <= 0) return 8;
+  return Math.max(1, Math.min(100, Math.round(((totalDiff - idleDiff) / totalDiff) * 100)));
+}
+
+function escMonHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatMobaUptimeShort(totalSeconds) {
+  const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const days = Math.floor(s / 86400);
+  if (days >= 1) return `${days} ${days === 1 ? 'day' : 'days'}`;
+  const hours = Math.floor(s / 3600);
+  if (hours >= 1) return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+  const mins = Math.floor(s / 60);
+  if (mins >= 1) return `${mins} min`;
+  return `${s} sec`;
+}
+
+function formatMobaUptimeTooltip(totalSeconds) {
+  const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const days = Math.floor(s / 86400);
+  const hours = Math.floor((s % 86400) / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const parts = [];
+  if (days > 0) parts.push(`${days} ${days === 1 ? 'day' : 'days'}`);
+  if (hours > 0 || days > 0) parts.push(`${hours} ${hours === 1 ? 'hour' : 'hours'}`);
+  parts.push(`${mins} min`);
+  return `<b>Uptime</b>:  ${parts.join(', ')} (${s} seconds)`;
+}
+
+function formatMobaNetSpeed(bytesPerSec) {
+  const mbps = (Math.max(0, Number(bytesPerSec) || 0) * 8) / 1000000;
+  return `${mbps.toFixed(2)} Mb/s`;
+}
+
+function buildMobaRamTooltip({ totalMb, usedMb, availMb, cachedMb, buffersMb }) {
+  const rows = [
+    ['Total RAM:', totalMb],
+    ['Used RAM:', usedMb],
+    ['Available RAM:', availMb]
+  ];
+  if (cachedMb !== undefined && cachedMb !== null) rows.push(['Cached RAM:', cachedMb]);
+  if (buffersMb !== undefined && buffersMb !== null) rows.push(['Buffers:', buffersMb]);
+  const numWidth = Math.max(...rows.map(([, v]) => String(v).length), 4);
+  const lines = rows.map(([label, val]) => {
+    const padLabel = label.padEnd(15, ' ');
+    const padNum = String(val).padStart(numWidth, ' ');
+    return `<b>${padLabel.trimEnd()}</b>${padLabel.slice(padLabel.trimEnd().length)}${padNum} MB`;
+  });
+  return `<div class="moba-mono-tip">${lines.join('\n')}</div>`;
+}
+
+function detectDistroId(osText) {
+  const lower = String(osText || '').toLowerCase();
+  if (lower.includes('ubun')) return 'ubuntu';
+  if (lower.includes('debian')) return 'debian';
+  if (lower.includes('red-hat') || lower.includes('redhat') || lower.includes('red hat') || lower.includes('centos') || lower.includes('rocky') || lower.includes('alma') || lower.includes('fedora')) return 'redhat';
+  if (lower.includes('suse')) return 'suse';
+  if (lower.includes('rasp')) return 'raspberry';
+  if (lower.includes('alpine')) return 'alpine';
+  if (lower.includes('microsoft') || lower.includes('windows')) return 'windows';
+  return 'linux';
+}
+
+function pollSshMonitor(entry) {
+  return new Promise((resolve) => {
+    const script = [
+      'echo "===HOST==="; cat /proc/sys/kernel/hostname 2>/dev/null || uname -n',
+      'echo "===OS==="; (grep -E "^(ID|PRETTY_NAME)=" /etc/os-release 2>/dev/null; uname -sr) | head -n 6',
+      'echo "===CPU==="; head -n 1 /proc/stat 2>/dev/null; grep -m1 "model name" /proc/cpuinfo 2>/dev/null; grep -c "^processor" /proc/cpuinfo 2>/dev/null',
+      'echo "===MEM==="; grep -E "^(MemTotal|MemFree|MemAvailable|Buffers|Cached):" /proc/meminfo 2>/dev/null',
+      'echo "===NET==="; cat /proc/net/dev 2>/dev/null',
+      'echo "===UP==="; cat /proc/uptime 2>/dev/null',
+      'echo "===WHO==="; who 2>/dev/null',
+      'echo "===DF==="; df -PTk 2>/dev/null || df -Pk 2>/dev/null',
+      'echo "===SYS==="; cat /proc/loadavg 2>/dev/null; cat /proc/sys/fs/file-nr 2>/dev/null'
+    ].join('; ');
+
+    entry.client.exec(`sh -c '${script}'`, (err, stream) => {
+      if (err) return resolve(null);
+      let out = '';
+      stream.on('data', (d) => { out += d.toString('utf8'); });
+      stream.on('close', () => {
+        try {
+          const sections = {};
+          let curSec = '';
+          for (const rawLine of out.split(/\r?\n/)) {
+            const m = rawLine.match(/^===([A-Z]+)===$/);
+            if (m) {
+              curSec = m[1];
+              sections[curSec] = [];
+            } else if (curSec) {
+              sections[curSec].push(rawLine);
+            }
+          }
+
+          // 1. Hostname & OS Distro
+          const hostname = (sections.HOST?.[0] || '').trim() || entry.config.host || 'remote';
+          const osLines = (sections.OS || []).map((l) => l.trim()).filter(Boolean);
+          let prettyOs = '';
+          let kernelVer = '';
+          for (const l of osLines) {
+            if (l.startsWith('PRETTY_NAME=')) {
+              prettyOs = l.slice(12).replace(/^["']|["']$/g, '').trim();
+            } else if (!l.startsWith('ID=')) {
+              kernelVer = l;
+            }
+          }
+          const distro = detectDistroId(osLines.join(' '));
+          const verLabel = prettyOs && kernelVer ? `${prettyOs} (${kernelVer})` : (prettyOs || kernelVer || 'Linux');
+          const hostTooltip = `<b>Hostname</b>: ${escMonHtml(hostname)}<br><b>Version</b>:  ${escMonHtml(verLabel)}`;
+
+          // 2. CPU (/proc/stat real delta)
+          const cpuLines = (sections.CPU || []).map((l) => l.trim()).filter(Boolean);
+          let cpuPct = 0;
+          let cpuModel = '';
+          let cpuCores = '';
+          for (const l of cpuLines) {
+            if (l.startsWith('cpu ')) {
+              const nums = l.replace(/^cpu\s+/, '').split(/\s+/).map((n) => Number(n) || 0);
+              const idleAll = (nums[3] || 0) + (nums[4] || 0);
+              const total = nums.slice(0, 8).reduce((a, b) => a + b, 0);
+              if (entry.lastCpuStat && total > entry.lastCpuStat.total) {
+                const dTotal = total - entry.lastCpuStat.total;
+                const dIdle = idleAll - entry.lastCpuStat.idleAll;
+                cpuPct = Math.min(100, Math.max(0, Math.round(((dTotal - dIdle) / dTotal) * 100)));
+              } else if (total > 0) {
+                cpuPct = Math.min(100, Math.max(0, Math.round(((total - idleAll) / total) * 100)));
+              }
+              entry.lastCpuStat = { idleAll, total };
+            } else if (l.toLowerCase().startsWith('model name')) {
+              cpuModel = l.split(':').slice(1).join(':').trim();
+            } else if (/^\d+$/.test(l)) {
+              cpuCores = l;
+            }
+          }
+          const sysLines = (sections.SYS || []).map((l) => l.trim()).filter(Boolean);
+          const loadParts = (sysLines[0] || '').split(/\s+/);
+          const loadStr = loadParts.length >= 3 ? `${loadParts[0]} ${loadParts[1]} ${loadParts[2]}` : '';
+          const procRatio = loadParts[3] || '';
+          const fdParts = (sysLines[1] || '').split(/\s+/);
+          const fdOpen = fdParts[0] || '';
+          const fdMax = fdParts[2] || '';
+
+          let cpuTooltip = `<b>Current CPU load</b>:  ${cpuPct}%`;
+          if (cpuModel) cpuTooltip += `<br><b>Processor</b>:         ${escMonHtml(cpuModel)}${cpuCores ? ` (${cpuCores} cores)` : ''}`;
+          if (loadStr) cpuTooltip += `<br><b>Load average</b>:      ${escMonHtml(loadStr)}`;
+
+          // 3. RAM (/proc/meminfo exact MB & GB)
+          const memMap = {};
+          for (const l of sections.MEM || []) {
+            const mm = l.match(/^([A-Za-z_]+):\s+(\d+)/);
+            if (mm) memMap[mm[1]] = Number(mm[2]) || 0;
+          }
+          const totalKb = memMap.MemTotal || 1048576;
+          const freeKb = memMap.MemFree || 0;
+          const buffersKb = memMap.Buffers || 0;
+          const cachedKb = memMap.Cached || 0;
+          const availKb = memMap.MemAvailable !== undefined ? memMap.MemAvailable : (freeKb + buffersKb + cachedKb);
+          const usedKb = Math.max(0, totalKb - availKb);
+          const totalMb = Math.round(totalKb / 1024);
+          const usedMb = Math.round(usedKb / 1024);
+          const availMb = Math.max(0, totalMb - usedMb);
+          const cachedMb = Math.round(cachedKb / 1024);
+          const buffersMb = Math.round(buffersKb / 1024);
+          const ramPct = Math.min(100, Math.round((usedKb / Math.max(1, totalKb)) * 100));
+          const ramLabel = `${(usedKb / 1048576).toFixed(2)} GB / ${(totalKb / 1048576).toFixed(2)} GB`;
+          const ramTooltip = buildMobaRamTooltip({ totalMb, usedMb, availMb, cachedMb, buffersMb });
+
+          // 4. Network (/proc/net/dev per-tab delta + per-interface tooltip)
+          let rxBytes = 0;
+          let txBytes = 0;
+          const netTipLines = [];
+          for (const l of sections.NET || []) {
+            const idx = l.indexOf(':');
+            if (idx <= 0) continue;
+            const iface = l.slice(0, idx).trim();
+            if (!iface || iface === 'lo') continue;
+            const cols = l.slice(idx + 1).trim().split(/\s+/).map((n) => Number(n) || 0);
+            if (cols.length < 12) continue;
+            rxBytes += cols[0];
+            txBytes += cols[8];
+            const inKb = Math.round(cols[0] / 1024);
+            const outKb = Math.round(cols[8] / 1024);
+            const errs = cols[2] + cols[10];
+            const drop = cols[3] + cols[11];
+            const padIf = iface.padEnd(8, ' ');
+            netTipLines.push(
+              `<b>${escMonHtml(padIf)} total in</b> : ${String(inKb).padStart(10, ' ')} kB`,
+              `<b>${escMonHtml(padIf)} total out</b>: ${String(outKb).padStart(10, ' ')} kB`,
+              `<b>${escMonHtml(padIf)} errors</b>   : ${String(errs).padStart(10, ' ')}`,
+              `<b>${escMonHtml(padIf)} dropped</b>  : ${String(drop).padStart(10, ' ')}`
+            );
+          }
+          const now = Date.now();
+          let rxRate = 0;
+          let txRate = 0;
+          if (entry.lastNetStat && now > entry.lastNetStat.ts) {
+            const dt = (now - entry.lastNetStat.ts) / 1000;
+            rxRate = Math.max(0, (rxBytes - entry.lastNetStat.rxBytes) / dt);
+            txRate = Math.max(0, (txBytes - entry.lastNetStat.txBytes) / dt);
+          }
+          entry.lastNetStat = { rxBytes, txBytes, ts: now };
+          const netTooltip = netTipLines.length
+            ? `<div class="moba-mono-tip">${netTipLines.join('\n')}</div>`
+            : '<b>Network</b>: 0 kB';
+
+          // 5. Uptime (/proc/uptime)
+          const upRaw = (sections.UP?.[0] || '').trim().split(/\s+/)[0];
+          const uptimeSec = Math.floor(parseFloat(upRaw) || 0);
+          const uptimeLabel = formatMobaUptimeShort(uptimeSec);
+          const uptimeTooltip = formatMobaUptimeTooltip(uptimeSec);
+
+          // 6. Users (who)
+          const whoLines = (sections.WHO || []).filter((l) => l.trim());
+          const userCounts = new Map();
+          for (const l of whoLines) {
+            const u = l.trim().split(/\s+/)[0];
+            if (u) userCounts.set(u, (userCounts.get(u) || 0) + 1);
+          }
+          let usersLabel = entry.config.username || 'root';
+          if (userCounts.size > 0) {
+            usersLabel = [...userCounts.entries()]
+              .map(([u, cnt]) => (cnt > 1 ? `${u} (x${cnt})` : u))
+              .join(', ');
+          }
+          const usersTooltip = `<b>Output of the "who" command</b>:<div class="moba-mono-tip" style="margin-top:4px">${escMonHtml(whoLines.join('\n') || usersLabel)}</div>`;
+
+          // 7. Disks / Partitions (df -PTk)
+          const dfRawLines = (sections.DF || []).filter((l) => l.trim());
+          const disks = [];
+          const keptDfLines = [];
+          if (dfRawLines.length > 0) keptDfLines.push(dfRawLines[0]);
+          const seenMounts = new Set();
+          const skipFs = /^(tmpfs|devtmpfs|squashfs|efivarfs|proc|sysfs|cgroup|overlay|devpts|mqueue|hugetlbfs|fuse\.portal)/i;
+          const skipMount = /^(\/run|\/sys|\/proc|\/dev\/|\/snap\/|\/etc\/(resolv\.conf|hostname|hosts|cups|printcap)|\/\.state_mount)/;
+
+          for (let i = 1; i < dfRawLines.length; i++) {
+            const line = dfRawLines[i].trim();
+            const cols = line.split(/\s+/);
+            if (cols.length < 6) continue;
+            const hasType = cols.length >= 7 && !cols[1].match(/^\d+$/);
+            const fsName = cols[0];
+            const fsType = hasType ? cols[1] : '';
+            const pctStr = hasType ? cols[5] : cols[4];
+            const mount = hasType ? cols.slice(6).join(' ') : cols.slice(5).join(' ');
+            if (!mount || seenMounts.has(mount)) continue;
+            if (skipFs.test(fsName) || (fsType && skipFs.test(fsType))) continue;
+            if (fsName.startsWith('/dev/loop') || fsName.startsWith('/dev/sr') || fsName.startsWith('/dev/scd')) continue;
+            if (mount !== '/' && skipMount.test(mount)) continue;
+            const pct = parseInt(String(pctStr).replace('%', ''), 10);
+            if (Number.isNaN(pct)) continue;
+            seenMounts.add(mount);
+            keptDfLines.push(dfRawLines[i]);
+            disks.push({ mount, pct: Math.min(100, Math.max(0, pct)) });
+          }
+          disks.sort((a, b) => (a.mount === '/' ? -1 : b.mount === '/' ? 1 : a.mount.localeCompare(b.mount)));
+          const disksTooltip = `<b>Output of the "df" command</b>:<div class="moba-mono-tip" style="margin-top:4px">${escMonHtml(keptDfLines.join('\n') || 'N/A')}</div>`;
+
+          resolve({
+            isRemote: true,
+            distro,
+            hostname,
+            hostTooltip,
+            cpuPct,
+            cpuTooltip,
+            ramPct,
+            ramLabel,
+            ramTooltip,
+            netUpLabel: formatMobaNetSpeed(txRate),
+            netDownLabel: formatMobaNetSpeed(rxRate),
+            netTooltip,
+            uptimeLabel,
+            uptimeTooltip,
+            usersLabel,
+            usersTooltip,
+            disks,
+            disksTooltip,
+            procLabel: procRatio || '',
+            procTooltip: procRatio ? `<b>Number of processes (active/total)</b>:  ${escMonHtml(procRatio)}` : '',
+            fdLabel: fdOpen || '',
+            fdTooltip: fdOpen ? `<b>Number of opened file descriptors</b>:  ${escMonHtml(fdOpen)}<br><b>Maximum number of file descriptors</b>:  ${escMonHtml(fdMax)}` : ''
+          });
+        } catch {
+          resolve(null);
+        }
+      });
+    });
+  });
+}
+
+function pollLocalMonitor() {
+  const cpuPct = sampleLocalCpuPercent();
+  const cpus = os.cpus();
+  const cpuModel = cpus[0]?.model ? cpus[0].model.trim() : 'Processor';
+  const totalMem = os.totalmem();
+  const freeMem = os.freemem();
+  const usedMem = Math.max(0, totalMem - freeMem);
+  const ramPct = Math.round((usedMem / Math.max(1, totalMem)) * 100);
+  const totalMb = Math.round(totalMem / 1048576);
+  const usedMb = Math.round(usedMem / 1048576);
+  const availMb = Math.max(0, totalMb - usedMb);
+  const ramLabel = `${(usedMem / (1024 ** 3)).toFixed(2)} GB / ${(totalMem / (1024 ** 3)).toFixed(2)} GB`;
+  const ramTooltip = buildMobaRamTooltip({ totalMb, usedMb, availMb });
+
+  const uptimeSec = Math.floor(os.uptime());
+  const hostname = os.hostname();
+  const username = os.userInfo().username || 'user';
+
+  const disks = [];
+  const dfLines = ['Drive      Total       Used      Avail  Use%'];
+  for (const letter of ['C', 'D', 'E', 'F', 'G']) {
+    const root = `${letter}:\\`;
+    try {
+      if (fs.existsSync(root) && fs.statfsSync) {
+        const st = fs.statfsSync(root);
+        const totalBytes = (st.blocks || 0) * (st.bsize || 4096);
+        const availBytes = (st.bavail ?? st.bfree ?? 0) * (st.bsize || 4096);
+        if (totalBytes > 0) {
+          const usedBytes = Math.max(0, totalBytes - availBytes);
+          const pct = Math.min(100, Math.max(0, Math.round((usedBytes / totalBytes) * 100)));
+          disks.push({ mount: `${letter}:`, pct });
+          const totG = `${(totalBytes / (1024 ** 3)).toFixed(1)}G`.padStart(9, ' ');
+          const useG = `${(usedBytes / (1024 ** 3)).toFixed(1)}G`.padStart(9, ' ');
+          const avlG = `${(availBytes / (1024 ** 3)).toFixed(1)}G`.padStart(9, ' ');
+          const pStr = `${pct}%`.padStart(5, ' ');
+          dfLines.push(`${(letter + ':\\').padEnd(8, ' ')} ${totG}  ${useG}  ${avlG} ${pStr}`);
+        }
+      }
+    } catch {}
+  }
+
+  return new Promise((resolve) => {
+    exec('netstat -e', { timeout: 1500 }, (_err, stdout) => {
+      let rxRate = 0;
+      let txRate = 0;
+      let rxBytes = 0;
+      let txBytes = 0;
+      if (stdout) {
+        const bLine = stdout.split(/\r?\n/).find((l) => /^\s*Bytes\s+\d+/i.test(l));
+        if (bLine) {
+          const nums = bLine.trim().split(/\s+/);
+          rxBytes = Number(nums[1]) || 0;
+          txBytes = Number(nums[2]) || 0;
+          const now = Date.now();
+          if (lastNetSample.ts && lastNetSample.rx && now > lastNetSample.ts) {
+            const dt = (now - lastNetSample.ts) / 1000;
+            rxRate = Math.max(0, (rxBytes - lastNetSample.rx) / dt);
+            txRate = Math.max(0, (txBytes - lastNetSample.tx) / dt);
+          }
+          lastNetSample = { rx: rxBytes, tx: txBytes, ts: now };
+        }
+      }
+      const netTooltip = `<div class="moba-mono-tip"><b>Local     total in</b> : ${String(Math.round(rxBytes / 1024)).padStart(10, ' ')} kB\n<b>Local     total out</b>: ${String(Math.round(txBytes / 1024)).padStart(10, ' ')} kB</div>`;
+
+      resolve({
+        isRemote: false,
+        distro: 'windows',
+        hostname,
+        hostTooltip: `<b>Hostname</b>: ${escMonHtml(hostname)}<br><b>Version</b>:  Windows (${escMonHtml(os.release())})`,
+        cpuPct,
+        cpuTooltip: `<b>Current CPU load</b>:  ${cpuPct}%<br><b>Processor</b>:         ${escMonHtml(cpuModel)} (${cpus.length} cores)`,
+        ramPct,
+        ramLabel,
+        ramTooltip,
+        netUpLabel: formatMobaNetSpeed(txRate),
+        netDownLabel: formatMobaNetSpeed(rxRate),
+        netTooltip,
+        uptimeLabel: formatMobaUptimeShort(uptimeSec),
+        uptimeTooltip: formatMobaUptimeTooltip(uptimeSec),
+        usersLabel: username,
+        usersTooltip: `<b>Connected user</b>:<div class="moba-mono-tip" style="margin-top:4px">${escMonHtml(username)} (${escMonHtml(hostname)})</div>`,
+        disks,
+        disksTooltip: `<b>Local drives usage</b>:<div class="moba-mono-tip" style="margin-top:4px">${escMonHtml(dfLines.join('\n'))}</div>`,
+        procLabel: '',
+        procTooltip: '',
+        fdLabel: '',
+        fdTooltip: ''
+      });
+    });
+  });
+}
+
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.novax.terminal');
+}
+
+function createWindow() {
+  Menu.setApplicationMenu(null);
+  const icoPath = path.join(__dirname, 'icon.ico');
+  const pngPath = path.join(__dirname, 'icon.png');
+  const iconCandidate = fs.existsSync(icoPath) ? icoPath : (fs.existsSync(pngPath) ? pngPath : null);
+  const appIcon = iconCandidate ? nativeImage.createFromPath(iconCandidate) : null;
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 960,
+    minHeight: 620,
+    backgroundColor: '#141414',
+    title: 'NovaX',
+    ...(appIcon && !appIcon.isEmpty() ? { icon: appIcon } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+  if (appIcon && !appIcon.isEmpty() && process.platform === 'win32') {
+    mainWindow.setIcon(appIcon);
+  }
+
+  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  if (process.argv.includes('--smoke-test')) {
+    const errors = [];
+    mainWindow.webContents.on('console-message', (_e, level, message) => {
+      if (level >= 3) errors.push(message);
+    });
+    mainWindow.webContents.on('did-fail-load', (_e, code, desc) => {
+      errors.push(`did-fail-load ${code}: ${desc}`);
+    });
+    mainWindow.webContents.once('did-finish-load', async () => {
+      try {
+        await new Promise((r) => setTimeout(r, 1200));
+        const summary = await mainWindow.webContents.executeJavaScript(
+          '({ title: document.title, sessions: document.querySelectorAll(".session-item").length, wizardTypes: document.querySelectorAll(".wiz-type-btn").length, panes: document.querySelectorAll(".terminal-pane").length, hasTunnelModal: Boolean(document.getElementById("tunnel-modal")), hasScannerModal: Boolean(document.getElementById("scanner-modal")), hasContextMenu: Boolean(document.getElementById("context-menu")), hasTerminal: typeof window.Terminal === "function" })'
+        );
+        if (process.env.CAPTURE_PATH) {
+          const img = await mainWindow.webContents.capturePage();
+          fs.writeFileSync(process.env.CAPTURE_PATH, img.toPNG());
+        }
+        const report = {
+          ...summary,
+          errors,
+          nodePtyLoaded: Boolean(nodePty),
+          isPackaged: app.isPackaged,
+          portableIniPath: activeIniFilePath || getPreferredIniPath()
+        };
+        if (process.env.SMOKE_JSON) {
+          fs.writeFileSync(process.env.SMOKE_JSON, JSON.stringify(report, null, 2), 'utf8');
+        }
+        app.exit(errors.length > 0 || !summary.hasTerminal ? 1 : 0);
+      } catch (err) {
+        if (process.env.SMOKE_JSON) {
+          fs.writeFileSync(process.env.SMOKE_JSON, JSON.stringify({ fatal: err.message, stack: err.stack, errors }, null, 2), 'utf8');
+        }
+        app.exit(1);
+      }
+    });
+  }
+
+  mainWindow.on('closed', () => {
+    for (const tabId of [...terminals.keys()]) {
+      closeTerminal(tabId);
+    }
+    mainWindow = null;
+  });
+}
+
+app.whenReady().then(() => {
+  ipcMain.on('app:exit', () => {
+    app.quit();
+  });
+
+  // Sessions CRUD + Export / Import (.mxtsessions & .json) + Folder Management
+  ipcMain.handle('sessions:list', () => loadSessions());
+
+  ipcMain.handle('sessions:save', (_event, session) => {
+    const sessions = loadSessions();
+    const idx = sessions.findIndex((s) => s.id === session.id);
+    if (idx >= 0) {
+      sessions[idx] = session;
+    } else {
+      sessions.push(session);
+    }
+    saveSessions(sessions);
+    if (session.folder) {
+      const folders = loadFolders();
+      if (!folders.includes(session.folder)) {
+        folders.push(session.folder);
+        saveFolders(folders);
+      }
+    }
+    return sessions;
+  });
+
+  ipcMain.handle('sessions:delete', (_event, sessionId) => {
+    const sessions = loadSessions().filter((s) => s.id !== sessionId);
+    saveSessions(sessions);
+    return sessions;
+  });
+
+  ipcMain.handle('sessions:getLast', () => loadLastSessions());
+  ipcMain.handle('sessions:saveLast', (_event, list) => {
+    const sanitized = (Array.isArray(list) ? list : []).map((item) => {
+      const copy = { ...item };
+      delete copy.password;
+      return copy;
+    });
+    saveLastSessions(sanitized);
+    return { ok: true, count: sanitized.length };
+  });
+
+  ipcMain.handle('sessions:deleteMany', (_event, sessionIds) => {
+    const idSet = new Set(Array.isArray(sessionIds) ? sessionIds : []);
+    const sessions = loadSessions().filter((s) => !idSet.has(s.id));
+    saveSessions(sessions);
+    return sessions;
+  });
+
+  ipcMain.handle('sessions:moveToFolder', (_event, { sessionId, sessionIds, folderName }) => {
+    const targetFolder = folderName !== undefined ? normalizeFolderPath(folderName) : '';
+    const idSet = new Set(Array.isArray(sessionIds) ? sessionIds : (sessionId ? [sessionId] : []));
+    const sessions = loadSessions().map((s) =>
+      idSet.has(s.id) ? { ...s, folder: targetFolder } : s
+    );
+    saveSessions(sessions);
+    if (targetFolder) {
+      const folders = loadFolders();
+      if (!folders.includes(targetFolder)) {
+        folders.push(targetFolder);
+        saveFolders(folders);
+      }
+    }
+    return { sessions, folders: loadFolders() };
+  });
+
+  ipcMain.handle('folders:list', () => loadFolders());
+  ipcMain.handle('folders:icons', () => loadFolderIcons());
+
+  const renameSubtreeInState = (oldPath, nextPath) => {
+    const prefix = `${oldPath}/`;
+    const remapPath = (p) => {
+      const clean = normalizeFolderPath(p);
+      if (clean === oldPath) return nextPath;
+      if (clean.startsWith(prefix)) return `${nextPath}/${clean.slice(prefix.length)}`;
+      return clean;
+    };
+    const folders = loadFolders().map(remapPath);
+    if (!folders.includes(nextPath)) folders.push(nextPath);
+    saveFolders(folders);
+
+    const sessions = loadSessions().map((s) => {
+      const sf = normalizeFolderPath(s.folder);
+      if (sf === oldPath || sf.startsWith(prefix)) {
+        return { ...s, folder: remapPath(sf) };
+      }
+      return s;
+    });
+    saveSessions(sessions);
+
+    const oldIcons = loadFolderIcons();
+    const nextIcons = {};
+    for (const [k, v] of Object.entries(oldIcons)) {
+      const nk = (k === oldPath || k.startsWith(prefix)) ? remapPath(k) : k;
+      nextIcons[nk] = v;
+    }
+    saveFolderIcons(nextIcons);
+    return { sessions, folders: loadFolders(), folderIcons: nextIcons };
+  };
+
+  ipcMain.handle('folders:save', (_event, { oldName, name, icon }) => {
+    const oldPath = normalizeFolderPath(oldName);
+    const nextPath = normalizeFolderPath(name);
+    if (!nextPath || (oldPath && nextPath.startsWith(`${oldPath}/`))) {
+      return { sessions: loadSessions(), folders: loadFolders(), folderIcons: loadFolderIcons() };
+    }
+    let folderIcons = loadFolderIcons();
+    let sessions = loadSessions();
+    let folders = loadFolders();
+
+    if (oldPath && oldPath !== nextPath) {
+      const renamed = renameSubtreeInState(oldPath, nextPath);
+      sessions = renamed.sessions;
+      folders = renamed.folders;
+      folderIcons = renamed.folderIcons;
+    } else if (!folders.includes(nextPath)) {
+      folders.push(nextPath);
+      saveFolders(folders);
+    }
+
+    if (icon) folderIcons[nextPath] = icon;
+    else delete folderIcons[nextPath];
+    saveFolderIcons(folderIcons);
+
+    return { sessions, folders: loadFolders(), folderIcons };
+  });
+
+  ipcMain.handle('folders:create', (_event, name) => {
+    const clean = normalizeFolderPath(name);
+    if (!clean) return loadFolders();
+    const folders = loadFolders();
+    if (!folders.includes(clean)) {
+      folders.push(clean);
+      saveFolders(folders);
+    }
+    return loadFolders();
+  });
+
+  ipcMain.handle('folders:rename', (_event, { oldName, newName }) => {
+    const oldPath = normalizeFolderPath(oldName);
+    const nextPath = normalizeFolderPath(newName);
+    if (!oldPath || !nextPath || oldPath === nextPath || nextPath.startsWith(`${oldPath}/`)) {
+      return { sessions: loadSessions(), folders: loadFolders(), folderIcons: loadFolderIcons() };
+    }
+    return renameSubtreeInState(oldPath, nextPath);
+  });
+
+  ipcMain.handle('folders:delete', (_event, { name, deleteSessions }) => {
+    const target = normalizeFolderPath(name);
+    if (!target) return { sessions: loadSessions(), folders: loadFolders(), folderIcons: loadFolderIcons() };
+    const prefix = `${target}/`;
+    const isSub = (p) => {
+      const c = normalizeFolderPath(p);
+      return c === target || c.startsWith(prefix);
+    };
+    const parentFallback = target.includes('/') ? target.slice(0, target.lastIndexOf('/')) : '';
+
+    let sessions = loadSessions();
+    if (deleteSessions) {
+      sessions = sessions.filter((s) => !isSub(s.folder));
+    } else {
+      sessions = sessions.map((s) => (isSub(s.folder) ? { ...s, folder: parentFallback } : s));
+    }
+    saveSessions(sessions);
+
+    const folders = loadFolders().filter((f) => !isSub(f));
+    saveFolders(folders);
+
+    const folderIcons = loadFolderIcons();
+    let changedIcons = false;
+    for (const k of Object.keys(folderIcons)) {
+      if (isSub(k)) {
+        delete folderIcons[k];
+        changedIcons = true;
+      }
+    }
+    if (changedIcons) saveFolderIcons(folderIcons);
+    return { sessions, folders: loadFolders(), folderIcons };
+  });
+
+  ipcMain.handle('sessions:exportFile', async (_event, opts = {}) => {
+    const targetFolder = opts?.folder ? normalizeFolderPath(opts.folder) : '';
+    const allSessions = loadSessions();
+    const sessions = targetFolder
+      ? allSessions.filter((s) => {
+          const sf = normalizeFolderPath(s.folder);
+          return sf === targetFolder || sf.startsWith(`${targetFolder}/`);
+        })
+      : allSessions;
+    const safePrefix = targetFolder
+      ? `${String(targetFolder).replace(/[<>:"/\\|?*]/g, '_')}_Sessions`
+      : 'NovaX_Sessions';
+    const save = await dialog.showSaveDialog(mainWindow, {
+      title: targetFolder ? `Export sessions from "${targetFolder}"` : 'Export NovaX Sessions',
+      defaultPath: `${safePrefix}.mxtsessions`,
+      filters: [
+        { name: 'NovaX Sessions (*.mxtsessions)', extensions: ['mxtsessions'] },
+        { name: 'JSON Backup (*.json)', extensions: ['json'] }
+      ]
+    });
+    if (save.canceled || !save.filePath) return { canceled: true };
+
+    const isJson = save.filePath.toLowerCase().endsWith('.json');
+    const content = isJson
+      ? JSON.stringify(sessions, null, 2)
+      : serializeMxtSessions(sessions);
+    fs.writeFileSync(save.filePath, content, 'utf8');
+    return { ok: true, filePath: save.filePath, count: sessions.length };
+  });
+
+  ipcMain.handle('sessions:importFile', async (_event, opts = {}) => {
+    const targetFolder = opts?.targetFolder ? String(opts.targetFolder).trim() : '';
+    const pick = await dialog.showOpenDialog(mainWindow, {
+      title: targetFolder
+        ? `Import sessions into "${targetFolder}" (.mxtsessions or .json)`
+        : 'Import NovaX Sessions (.mxtsessions or .json)',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Sessions (*.mxtsessions, *.json)', extensions: ['mxtsessions', 'json'] }
+      ]
+    });
+    if (pick.canceled || !pick.filePaths.length) return { canceled: true };
+
+    const raw = fs.readFileSync(pick.filePaths[0], 'utf8');
+    const imported = parseImportedSessions(raw);
+    const current = loadSessions();
+    for (const rawItem of imported) {
+      const item = targetFolder ? { ...rawItem, folder: targetFolder } : rawItem;
+      const existingIdx = current.findIndex((s) => s.name === item.name && s.folder === item.folder);
+      if (existingIdx >= 0) current[existingIdx] = { ...current[existingIdx], ...item };
+      else current.push(item);
+    }
+    saveSessions(current);
+    if (targetFolder) {
+      const folders = loadFolders();
+      if (!folders.includes(targetFolder)) saveFolders([...folders, targetFolder]);
+    }
+    return { ok: true, sessions: current, folders: loadFolders(), importedCount: imported.length };
+  });
+
+  ipcMain.handle('sessions:saveMany', (_event, updatedList) => {
+    if (!Array.isArray(updatedList)) return loadSessions();
+    const current = loadSessions();
+    const byId = new Map(updatedList.map((s) => [s.id, s]));
+    const next = current.map((s) => (byId.has(s.id) ? byId.get(s.id) : s));
+    for (const s of updatedList) {
+      if (!current.some((c) => c.id === s.id)) next.push(s);
+    }
+    saveSessions(next);
+    return next;
+  });
+
+  ipcMain.handle('dialog:pickFile', async (_event, options) => {
+    const res = await dialog.showOpenDialog(mainWindow, options || { properties: ['openFile'] });
+    return res.canceled ? null : res.filePaths[0];
+  });
+
+  ipcMain.handle('customIcons:list', () => loadCustomIcons());
+
+  ipcMain.handle('customIcons:addFromDialog', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose custom session icon image',
+      properties: ['openFile'],
+      filters: [{ name: 'Images (*.png, *.ico, *.jpg, *.svg, *.webp)', extensions: ['png', 'ico', 'jpg', 'jpeg', 'svg', 'webp'] }]
+    });
+    if (res.canceled || !res.filePaths.length) return { canceled: true };
+    const filePath = res.filePaths[0];
+    const ext = path.extname(filePath).toLowerCase().replace('.', '') || 'png';
+    const mime = ext === 'svg' ? 'image/svg+xml' : ext === 'jpg' ? 'image/jpeg' : ext === 'ico' ? 'image/x-icon' : `image/${ext}`;
+    const b64 = fs.readFileSync(filePath).toString('base64');
+    const dataUrl = `data:${mime};base64,${b64}`;
+    const icons = loadCustomIcons();
+    const item = { id: `custom-${Date.now()}`, name: path.basename(filePath), dataUrl };
+    icons.push(item);
+    saveCustomIcons(icons);
+    return { ok: true, item, icons };
+  });
+
+  ipcMain.handle('customIcons:delete', (_event, id) => {
+    const icons = loadCustomIcons().filter((i) => i.id !== id);
+    saveCustomIcons(icons);
+    return icons;
+  });
+
+  // Passwords & Credentials CRUD + Master Password + Export
+  ipcMain.handle('settings:get', () => ({ ...loadSettings(), osUsername: os.userInfo().username || '' }));
+  ipcMain.handle('settings:save', (_event, next) => ({ ...saveSettings(next), osUsername: os.userInfo().username || '' }));
+  ipcMain.handle('colors:importFile', async (_event, opts = {}) => {
+    let targetPath = opts?.filePath || '';
+    if (!targetPath) {
+      const pick = await dialog.showOpenDialog(mainWindow, {
+        title: 'Open a color theme file',
+        properties: ['openFile'],
+        filters: [
+          { name: 'Color theme files (*.mxtcolors;*.ini;*.json;*.txt;*.xres)', extensions: ['mxtcolors', 'ini', 'json', 'txt', 'xres'] },
+          { name: 'All Files (*.*)', extensions: ['*'] }
+        ]
+      });
+      if (pick.canceled || !pick.filePaths.length) return { canceled: true };
+      targetPath = pick.filePaths[0];
+    }
+    const raw = fs.readFileSync(targetPath, 'utf8');
+    const parsed = parseColorThemeContent(raw);
+    if (!parsed) {
+      return { ok: false, error: 'Sorry, this color theme file format is not supported.' };
+    }
+    const baseName = parsed.embeddedName || path.basename(targetPath, path.extname(targetPath)).replace(/_/g, ' ').trim() || 'Imported theme';
+    return { ok: true, name: baseName, colors: parsed.colors, filePath: targetPath };
+  });
+  ipcMain.handle('colors:exportFile', async (_event, payload = {}) => {
+    const rawName = String(payload?.name || 'Current_global_color_theme').trim();
+    const safeFileBase = rawName.replace(/[\\/:*?"<>|\s]+/g, '_').replace(/^_+|_+$/g, '') || 'Current_global_color_theme';
+    const save = await dialog.showSaveDialog(mainWindow, {
+      title: 'Save color theme as...',
+      defaultPath: `${safeFileBase}.mxtcolors`,
+      filters: [
+        { name: 'Color theme (*.mxtcolors)', extensions: ['mxtcolors'] }
+      ]
+    });
+    if (save.canceled || !save.filePath) return { canceled: true };
+    const outPath = save.filePath.toLowerCase().endsWith('.mxtcolors') ? save.filePath : `${save.filePath}.mxtcolors`;
+    fs.writeFileSync(outPath, serializeMxtColors(payload?.colors), 'utf8');
+    return { ok: true, filePath: outPath };
+  });
+  ipcMain.handle('presets:get', () => loadSessionPresets());
+  ipcMain.handle('presets:save', (_event, { type, preset }) => saveSessionPreset(type, preset));
+
+  ipcMain.handle('credentials:status', () => {
+    const meta = loadMasterMeta();
+    return {
+      hasMasterPassword: Boolean(meta?.enabled),
+      unlocked: !meta?.enabled || Boolean(masterKeyBuffer)
+    };
+  });
+
+  ipcMain.handle('credentials:unlock', (_event, password) => {
+    const meta = loadMasterMeta();
+    const key = verifyMasterPassword(password, meta);
+    if (!key) return { ok: false, error: 'Incorrect Master Password.' };
+    masterKeyBuffer = key;
+    return { ok: true, credentials: loadCredentials(), sessions: loadSessions(), presets: loadSessionPresets() };
+  });
+
+  ipcMain.handle('credentials:setMasterPassword', (_event, { currentPassword, newPassword }) => {
+    if (!newPassword || String(newPassword).length < 4) {
+      return { ok: false, error: 'Master Password must be at least 4 characters.' };
+    }
+    const meta = loadMasterMeta();
+    if (meta?.enabled) {
+      const verified = verifyMasterPassword(currentPassword || '', meta);
+      if (!verified) return { ok: false, error: 'Current Master Password is incorrect.' };
+      masterKeyBuffer = verified;
+    }
+    const currentList = loadCredentials();
+    const currentSessions = loadSessions();
+    const currentPresets = loadSessionPresets();
+    const salt = crypto.randomBytes(16).toString('hex');
+    const newKey = deriveMasterKey(newPassword, salt);
+    masterKeyBuffer = newKey;
+    saveMasterMeta({
+      enabled: true,
+      salt,
+      verifierHash: computeVerifierHash(newKey)
+    });
+    saveCredentials(currentList);
+    saveSessions(currentSessions);
+    saveAllSessionPresets(currentPresets);
+    return { ok: true };
+  });
+
+  ipcMain.handle('credentials:removeMasterPassword', (_event, currentPassword) => {
+    const meta = loadMasterMeta();
+    if (meta?.enabled) {
+      const verified = verifyMasterPassword(currentPassword || '', meta);
+      if (!verified) return { ok: false, error: 'Current Master Password is incorrect.' };
+      masterKeyBuffer = verified;
+    }
+    const currentList = loadCredentials();
+    const currentSessions = loadSessions();
+    const currentPresets = loadSessionPresets();
+    saveMasterMeta({ enabled: false });
+    masterKeyBuffer = null;
+    saveCredentials(currentList);
+    saveSessions(currentSessions);
+    saveAllSessionPresets(currentPresets);
+    return { ok: true };
+  });
+
+  ipcMain.handle('credentials:list', () => loadCredentials());
+
+  ipcMain.handle('credentials:save', (_event, item) => {
+    const list = loadCredentials();
+    const idx = list.findIndex((c) => c.id === item.id);
+    if (idx >= 0) list[idx] = item;
+    else list.push(item);
+    saveCredentials(list);
+    return list;
+  });
+
+  ipcMain.handle('credentials:delete', (_event, id) => {
+    const list = loadCredentials().filter((c) => c.id !== id);
+    saveCredentials(list);
+    return list;
+  });
+
+  ipcMain.handle('credentials:deleteAll', (_event, kind) => {
+    const list = kind ? loadCredentials().filter((c) => c.kind !== kind) : [];
+    saveCredentials(list);
+    return list;
+  });
+
+  ipcMain.handle('credentials:exportFile', async () => {
+    const list = loadCredentials();
+    const save = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export Passwords & Credentials',
+      defaultPath: 'NovaX_Credentials.json',
+      filters: [{ name: 'JSON (*.json)', extensions: ['json'] }]
+    });
+    if (save.canceled || !save.filePath) return { canceled: true };
+    fs.writeFileSync(save.filePath, JSON.stringify(list, null, 2), 'utf8');
+    return { ok: true, filePath: save.filePath, count: list.length };
+  });
+
+  ipcMain.handle('term:openLocal', (_event, payload) => openLocalTerminal(payload));
+  ipcMain.handle('term:openSsh', (_event, payload) => openSshTerminal(payload));
+  ipcMain.handle('term:openTelnet', (_event, payload) => openTelnetTerminal(payload));
+
+  ipcMain.on('term:write', (_event, { tabId, data }) => {
+    const entry = terminals.get(tabId);
+    if (!entry) return;
+    if (entry.kind === 'pty' && entry.pty) {
+      entry.pty.write(data);
+    } else if (entry.kind === 'spawn' && entry.proc && entry.proc.stdin.writable) {
+      const normalized = data === '\r' ? '\r\n' : data;
+      entry.proc.stdin.write(normalized);
+      sendToRenderer('term:data', { tabId, data: normalized });
+    } else if (entry.kind === 'ssh' && entry.kbdIntPrompt) {
+      const k = entry.kbdIntPrompt;
+      const curPrompt = k.prompts[k.idx] || { echo: false };
+      for (const ch of data) {
+        if (ch === '\r' || ch === '\n') {
+          sendToRenderer('term:data', { tabId, data: '\r\n' });
+          k.answers.push(k.buffer);
+          k.buffer = '';
+          k.idx += 1;
+          if (k.idx < k.prompts.length) {
+            sendToRenderer('term:data', { tabId, data: k.prompts[k.idx].prompt || 'Response: ' });
+          } else {
+            entry.kbdIntPrompt = null;
+            try { k.finishPrompts(k.answers); } catch {}
+            break;
+          }
+        } else if (ch === '\x7f' || ch === '\b') {
+          if (k.buffer.length > 0) {
+            k.buffer = k.buffer.slice(0, -1);
+            if (curPrompt.echo) sendToRenderer('term:data', { tabId, data: '\b \b' });
+          }
+        } else if (ch >= ' ') {
+          k.buffer += ch;
+          if (curPrompt.echo) sendToRenderer('term:data', { tabId, data: ch });
+        }
+      }
+    } else if (entry.kind === 'ssh' && entry.stream && entry.stream.writable) {
+      entry.stream.write(data);
+    } else if (entry.kind === 'telnet' && entry.socket && !entry.socket.destroyed) {
+      entry.socket.write(data);
+    }
+  });
+
+  ipcMain.on('term:resize', (_event, { tabId, cols, rows }) => {
+    const entry = terminals.get(tabId);
+    if (!entry || cols < 1 || rows < 1) return;
+    if (entry.kind === 'pty' && entry.pty) {
+      entry.pty.resize(cols, rows);
+    } else if (entry.kind === 'ssh' && entry.stream) {
+      entry.stream.setWindow(rows, cols, 0, 0);
+    } else if (entry.kind === 'telnet') {
+      entry.cols = cols;
+      entry.rows = rows;
+      if (entry.nawsEnabled && entry.socket) sendTelnetNaws(entry.socket, cols, rows);
+    }
+  });
+
+  ipcMain.on('term:close', (_event, { tabId }) => {
+    closeTerminal(tabId);
+  });
+
+  ipcMain.handle('sftp:list', async (_event, { tabId, remotePath }) => {
+    const entry = terminals.get(tabId);
+    if (isLocalTab(tabId)) {
+      const target = remotePath && remotePath !== '/' && remotePath !== '.'
+        ? remotePath
+        : (entry?.cwd || os.homedir());
+      return listLocalFiles(target);
+    }
+
+    const sftp = await getSftp(tabId);
+    const targetPath = await new Promise((resolve, reject) => {
+      sftp.realpath(remotePath || '.', (err, absPath) => {
+        if (err) reject(err);
+        else resolve(absPath);
+      });
+    });
+
+    const list = await new Promise((resolve, reject) => {
+      sftp.readdir(targetPath, (err, entries) => {
+        if (err) reject(err);
+        else resolve(entries);
+      });
+    });
+
+    const entries = list
+      .map((item) => ({
+        name: item.filename,
+        isDir: item.longname.startsWith('d'),
+        size: item.attrs?.size ?? 0,
+        mtime: item.attrs?.mtime ? item.attrs.mtime * 1000 : 0,
+        perms: item.longname.split(/\s+/)[0] || ''
+      }))
+      .sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1));
+
+    return { path: targetPath, entries, mode: 'sftp' };
+  });
+
+  ipcMain.handle('sftp:mkdir', async (_event, { tabId, remotePath }) => {
+    if (isLocalTab(tabId)) {
+      fs.mkdirSync(remotePath, { recursive: true });
+      return { ok: true };
+    }
+    const sftp = await getSftp(tabId);
+    await new Promise((resolve, reject) => {
+      sftp.mkdir(remotePath, (err) => (err ? reject(err) : resolve()));
+    });
+    return { ok: true };
+  });
+
+  ipcMain.handle('sftp:delete', async (_event, { tabId, remotePath, isDir }) => {
+    if (isLocalTab(tabId)) {
+      fs.rmSync(remotePath, { recursive: Boolean(isDir), force: true });
+      return { ok: true };
+    }
+    const sftp = await getSftp(tabId);
+    await new Promise((resolve, reject) => {
+      const fn = isDir ? sftp.rmdir.bind(sftp) : sftp.unlink.bind(sftp);
+      fn(remotePath, (err) => (err ? reject(err) : resolve()));
+    });
+    return { ok: true };
+  });
+
+  ipcMain.handle('sftp:rename', async (_event, { tabId, oldPath, newPath }) => {
+    if (isLocalTab(tabId)) {
+      fs.renameSync(oldPath, newPath);
+      return { ok: true };
+    }
+    const sftp = await getSftp(tabId);
+    await new Promise((resolve, reject) => {
+      sftp.rename(oldPath, newPath, (err) => (err ? reject(err) : resolve()));
+    });
+    return { ok: true };
+  });
+
+  const applyUploadPreserveDate = async (sftp, localPath, remotePath) => {
+    if ((cachedSettings || loadSettings()).sshPreserveDates === false) return;
+    try {
+      const st = fs.statSync(localPath);
+      await new Promise((resolve) => {
+        sftp.utimes(remotePath, Math.floor(st.atimeMs / 1000), Math.floor(st.mtimeMs / 1000), () => resolve());
+      });
+    } catch {}
+  };
+
+  const applyDownloadPreserveDate = async (sftp, remotePath, localPath) => {
+    if ((cachedSettings || loadSettings()).sshPreserveDates === false) return;
+    try {
+      const st = await new Promise((resolve, reject) => {
+        sftp.stat(remotePath, (err, stats) => (err ? reject(err) : resolve(stats)));
+      });
+      if (st?.mtime) {
+        fs.utimesSync(localPath, st.atime || st.mtime, st.mtime);
+      }
+    } catch {}
+  };
+
+  ipcMain.handle('sftp:upload', async (_event, { tabId, remoteDir }) => {
+    const pick = await dialog.showOpenDialog(mainWindow, {
+      title: 'Upload file(s) to current directory',
+      properties: ['openFile', 'multiSelections']
+    });
+    if (pick.canceled || !pick.filePaths.length) return { canceled: true };
+
+    if (isLocalTab(tabId)) {
+      const destDir = remoteDir && fs.existsSync(remoteDir) ? remoteDir : os.homedir();
+      for (const localPath of pick.filePaths) {
+        fs.copyFileSync(localPath, path.join(destDir, path.basename(localPath)));
+      }
+      return { ok: true, count: pick.filePaths.length };
+    }
+
+    const sftp = await getSftp(tabId);
+    for (const localPath of pick.filePaths) {
+      const remotePath = path.posix.join(remoteDir || '/', path.basename(localPath));
+      await new Promise((resolve, reject) => {
+        sftp.fastPut(localPath, remotePath, (err) => (err ? reject(err) : resolve()));
+      });
+      await applyUploadPreserveDate(sftp, localPath, remotePath);
+    }
+    return { ok: true, count: pick.filePaths.length };
+  });
+
+  ipcMain.handle('sftp:uploadPaths', async (_event, { tabId, remoteDir, localPaths }) => {
+    if (!Array.isArray(localPaths) || !localPaths.length) return { ok: false };
+    if (isLocalTab(tabId)) {
+      const destDir = remoteDir && fs.existsSync(remoteDir) ? remoteDir : os.homedir();
+      for (const localPath of localPaths) {
+        if (fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
+          fs.copyFileSync(localPath, path.join(destDir, path.basename(localPath)));
+        }
+      }
+      return { ok: true, count: localPaths.length };
+    }
+
+    const sftp = await getSftp(tabId);
+    for (const localPath of localPaths) {
+      if (fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
+        const remotePath = path.posix.join(remoteDir || '/', path.basename(localPath));
+        await new Promise((resolve, reject) => {
+          sftp.fastPut(localPath, remotePath, (err) => (err ? reject(err) : resolve()));
+        });
+        await applyUploadPreserveDate(sftp, localPath, remotePath);
+      }
+    }
+    return { ok: true, count: localPaths.length };
+  });
+
+  ipcMain.handle('sftp:download', async (_event, { tabId, remotePath, fileName }) => {
+    const save = await dialog.showSaveDialog(mainWindow, {
+      title: 'Save file as...',
+      defaultPath: fileName || path.basename(remotePath)
+    });
+    if (save.canceled || !save.filePath) return { canceled: true };
+
+    if (isLocalTab(tabId)) {
+      fs.copyFileSync(remotePath, save.filePath);
+      return { ok: true, localPath: save.filePath };
+    }
+
+    const sftp = await getSftp(tabId);
+    await new Promise((resolve, reject) => {
+      sftp.fastGet(remotePath, save.filePath, (err) => (err ? reject(err) : resolve()));
+    });
+    await applyDownloadPreserveDate(sftp, remotePath, save.filePath);
+    return { ok: true, localPath: save.filePath };
+  });
+
+  ipcMain.handle('sftp:readFile', async (_event, { tabId, remotePath }) => {
+    if (isLocalTab(tabId)) {
+      const content = fs.readFileSync(remotePath, 'utf8');
+      return { ok: true, content };
+    }
+    const sftp = await getSftp(tabId);
+    const chunks = [];
+    await new Promise((resolve, reject) => {
+      const stream = sftp.createReadStream(remotePath, { encoding: 'utf8' });
+      stream.on('data', (chunk) => chunks.push(chunk));
+      stream.on('error', reject);
+      stream.on('end', resolve);
+    });
+    return { ok: true, content: chunks.join('') };
+  });
+
+  ipcMain.handle('sftp:writeFile', async (_event, { tabId, remotePath, content }) => {
+    if (isLocalTab(tabId)) {
+      fs.writeFileSync(remotePath, content, 'utf8');
+      return { ok: true };
+    }
+    const sftp = await getSftp(tabId);
+    await new Promise((resolve, reject) => {
+      const stream = sftp.createWriteStream(remotePath, { encoding: 'utf8' });
+      stream.on('error', reject);
+      stream.on('close', resolve);
+      stream.end(content, 'utf8');
+    });
+    return { ok: true };
+  });
+
+  ipcMain.handle('sftp:editExternal', async (_event, { tabId, remotePath, isNewFile, editorPath }) => {
+    const exe = String(editorPath || '').trim().replace(/^"(.*)"$/, '$1');
+    if (!exe) throw new Error('No external editor configured.');
+
+    if (isLocalTab(tabId)) {
+      if (isNewFile && !fs.existsSync(remotePath)) {
+        fs.writeFileSync(remotePath, '', 'utf8');
+      }
+      const child = spawn(exe, [remotePath], { detached: true, stdio: 'ignore' });
+      child.unref();
+      return { ok: true, localPath: remotePath, mode: 'local' };
+    }
+
+    const entry = terminals.get(tabId);
+    if (!entry) throw new Error('Session is no longer active.');
+
+    const editDir = path.join(os.tmpdir(), 'NovaX_Edit', String(tabId).replace(/[^a-zA-Z0-9_-]/g, '_'));
+    fs.mkdirSync(editDir, { recursive: true });
+    const tempFile = path.join(editDir, path.posix.basename(remotePath) || 'remote_file.txt');
+
+    if (isNewFile) {
+      fs.writeFileSync(tempFile, '', 'utf8');
+    } else {
+      const sftp = await getSftp(tabId);
+      await new Promise((resolve, reject) => {
+        sftp.fastGet(remotePath, tempFile, (err) => (err ? reject(err) : resolve()));
+      });
+    }
+
+    if (!Array.isArray(entry.watchedTempFiles)) entry.watchedTempFiles = [];
+    if (!entry.watchedTempFiles.includes(tempFile)) {
+      entry.watchedTempFiles.push(tempFile);
+      fs.watchFile(tempFile, { interval: 800 }, async (curr, prev) => {
+        if (!terminals.has(tabId) || curr.mtimeMs <= prev.mtimeMs) return;
+        try {
+          const sftp = await getSftp(tabId);
+          await new Promise((resolve, reject) => {
+            sftp.fastPut(tempFile, remotePath, (err) => (err ? reject(err) : resolve()));
+          });
+        } catch {}
+      });
+    }
+
+    const child = spawn(exe, [tempFile], { detached: true, stdio: 'ignore' });
+    child.unref();
+    return { ok: true, localPath: tempFile, mode: 'remote-sync' };
+  });
+
+  ipcMain.handle('monitor:poll', async (_event, { tabId }) => {
+    const entry = terminals.get(tabId);
+    if (entry && entry.kind === 'ssh' && entry.client && entry.stream) {
+      const sshStats = await pollSshMonitor(entry);
+      if (sshStats) return sshStats;
+    }
+    return pollLocalMonitor();
+  });
+
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

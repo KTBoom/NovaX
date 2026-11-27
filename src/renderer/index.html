@@ -1,0 +1,1351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NovaX</title>
+  <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Main Icon Toolbar (58px) -->
+    <header class="toolbar">
+      <div class="toolbar-left">
+        <button id="btn-new-session" class="tool-btn" title="Start a new session (SSH, Telnet, SFTP)">
+          <span class="tool-svg">
+            <svg viewBox="0 0 32 32" width="26" height="26">
+              <rect x="3" y="4" width="26" height="19" rx="2.5" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+              <rect x="5" y="6" width="22" height="14" fill="#0284c7"/>
+              <path d="M12 24h8l2 4H10z" fill="#64748b"/>
+              <circle cx="23" cy="21" r="6" fill="#22c55e" stroke="#111" stroke-width="1.5"/>
+              <path d="M23 18v6M20 21h6" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="tool-label">Session</span>
+        </button>
+
+        <button id="btn-toggle-sidebar" class="tool-btn active" title="Toggle Left Sidebar (Sessions / SFTP)">
+          <span class="tool-svg">
+            <svg viewBox="0 0 32 32" width="26" height="26">
+              <polygon points="16,3 20,12 29,13 22,19 24,28 16,23 8,28 10,19 3,13 12,12" fill="#facc15" stroke="#ca8a04" stroke-width="1.2"/>
+            </svg>
+          </span>
+          <span class="tool-label">Sessions</span>
+        </button>
+
+        <!-- Item 3 (1): 4-Mode Split Selector Button + Popover -->
+        <div class="tool-dropdown-wrap">
+          <button id="btn-toggle-split" class="tool-btn" title="Split Terminal Modes (Single / 2-Vertical / 2-Horizontal / 4-Terminals Quad Grid)">
+            <span class="tool-svg">
+              <svg viewBox="0 0 32 32" width="26" height="26">
+                <rect x="4" y="5" width="11" height="10" rx="1" fill="#0284c7" stroke="#7dd3fc" stroke-width="1.2"/>
+                <rect x="17" y="5" width="11" height="10" rx="1" fill="#0284c7" stroke="#7dd3fc" stroke-width="1.2"/>
+                <rect x="4" y="17" width="11" height="10" rx="1" fill="#0284c7" stroke="#7dd3fc" stroke-width="1.2"/>
+                <rect x="17" y="17" width="11" height="10" rx="1" fill="#0284c7" stroke="#7dd3fc" stroke-width="1.2"/>
+              </svg>
+            </span>
+            <span class="tool-label" id="split-btn-label">Split</span>
+          </button>
+
+          <div id="split-popover" class="split-popover hidden">
+            <button type="button" class="split-opt active" data-split-mode="single">
+              <span class="split-ico">&#9633;</span>
+              <span>1 terminal (Single view)</span>
+            </button>
+            <button type="button" class="split-opt" data-split-mode="v2">
+              <span class="split-ico">&#9703;</span>
+              <span>2 terminals (Vertical split)</span>
+            </button>
+            <button type="button" class="split-opt" data-split-mode="h2">
+              <span class="split-ico">&#9705;</span>
+              <span>2 terminals (Horizontal split)</span>
+            </button>
+            <button type="button" class="split-opt" data-split-mode="quad">
+              <span class="split-ico">&#8862;</span>
+              <span>4 terminals (2x2 Quad Grid)</span>
+            </button>
+          </div>
+        </div>
+
+        <button id="btn-multi-exec" class="tool-btn" title="MultiExec: Broadcast commands to all open terminals">
+          <span class="tool-svg">
+            <svg viewBox="0 0 32 32" width="26" height="26">
+              <path d="M16 27V15M16 15L8 7M16 15l8-8" stroke="#6366f1" stroke-width="3.2" stroke-linecap="round"/>
+              <polygon points="6,5 12,5 6,11" fill="#818cf8"/>
+              <polygon points="26,5 20,5 26,11" fill="#818cf8"/>
+            </svg>
+          </span>
+          <span class="tool-label">MultiExec</span>
+        </button>
+
+        <button id="btn-settings" class="tool-btn" title="NovaX Configuration">
+          <span class="tool-svg">
+            <svg viewBox="0 0 32 32" width="26" height="26">
+              <circle cx="13" cy="18" r="6" fill="#0284c7" stroke="#7dd3fc" stroke-width="2"/>
+              <circle cx="13" cy="18" r="2.2" fill="#1e293b"/>
+              <circle cx="22" cy="10" r="4.5" fill="#64748b" stroke="#cbd5e1" stroke-width="1.5"/>
+            </svg>
+          </span>
+          <span class="tool-label">Settings</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Sub-header Row: Quick Connect box on left + Chrome-style Tab Bar on right (32px) -->
+    <div class="subbar">
+      <div id="quick-connect-pane" class="quick-connect-pane">
+        <input id="session-filter" type="text" placeholder="Quick connect... (IP, host, or filter)" />
+      </div>
+
+      <div class="tabbar">
+        <div id="tab-list" class="tab-list"></div>
+        <button id="btn-tab-add" class="tab-add" title="Start new local terminal tab (Ctrl+T)">+</button>
+        <div class="tabbar-spacer"></div>
+        <button id="btn-find" class="tabbar-find-btn" title="Find in terminal (Ctrl+F)">
+          <svg class="tabbar-find-ico" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          </svg>
+          <span class="tabbar-find-label">Find</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <!-- Left Sidebar with Vertical Rotated Tabs on Far Left Edge -->
+      <aside id="sidebar" class="sidebar">
+        <!-- Vertical Tab Strip (28px wide) -->
+        <div class="vtab-strip">
+          <button id="btn-collapse-sidebar" class="vtab-collapse" title="Collapse Sidebar">&laquo;</button>
+
+          <button class="sidebar-tab active" data-panel="sessions" title="Saved Sessions">
+            <span class="vtab-icon star">&#9733;</span>
+            <span class="vtab-text">Sessions</span>
+          </button>
+
+          <button class="sidebar-tab hidden" data-panel="sftp" id="vtab-sftp" title="SFTP / File Browser">
+            <span class="vtab-icon sftp">&#128193;</span>
+            <span class="vtab-text">SFTP</span>
+          </button>
+        </div>
+
+        <!-- Sidebar Content Stack -->
+        <div class="sidebar-body">
+          <!-- Sessions Panel -->
+          <section id="panel-sessions" class="sidebar-panel active">
+            <div id="user-sessions-root" class="tree-root-header">
+              <span class="tree-root-icon">&#128187;</span>
+              <span class="tree-root-title">User sessions</span>
+            </div>
+            <div id="session-tree" class="session-tree"></div>
+          </section>
+
+          <!-- Enhanced SFTP / File Browser Panel -->
+          <section id="panel-sftp" class="sidebar-panel">
+            <div id="sftp-empty" class="sftp-empty">
+              <p>Open any <strong>SSH</strong> or <strong>Local Shell</strong> session to browse, edit, and drag-and-drop files.</p>
+              <div class="sftp-empty-btns">
+                <button id="btn-sftp-connect-ssh" class="moba-btn primary">New SSH Session</button>
+                <button id="btn-sftp-open-local" class="moba-btn">Start Local Terminal</button>
+              </div>
+            </div>
+
+            <div id="sftp-browser" class="sftp-browser hidden">
+              <div class="sftp-toolbar">
+                <button id="btn-sftp-up" class="sftp-icon-btn" title="Parent Directory (Up)">&#11014;</button>
+                <button id="btn-sftp-refresh" class="sftp-icon-btn" title="Refresh Directory">&#10227;</button>
+                <button id="btn-sftp-home" class="sftp-icon-btn" title="Go to Home Directory">&#127968;</button>
+                <div class="sftp-toolbar-sep"></div>
+                <button id="btn-sftp-upload" class="sftp-icon-btn" title="Upload File(s)">&#128228; Upload</button>
+                <button id="btn-sftp-mkdir" class="sftp-icon-btn" title="Create New Folder">&#128193;+ Dir</button>
+                <button id="btn-sftp-newfile" class="sftp-icon-btn" title="Create &amp; Edit New File">&#128196;+ File</button>
+              </div>
+
+              <div class="sftp-pathbar">
+                <input id="sftp-path-input" type="text" value="/" title="Current directory path (press Enter to navigate)" />
+              </div>
+
+              <div class="sftp-filterbar">
+                <input id="sftp-filter-input" type="text" placeholder="Filter files..." />
+                <span id="sftp-mode-badge" class="sftp-mode-badge">SFTP</span>
+              </div>
+
+              <div id="sftp-status" class="sftp-status">Ready</div>
+              <div id="sftp-dropzone" class="sftp-dropzone">
+                <div id="sftp-list" class="sftp-list"></div>
+                <div id="sftp-drop-overlay" class="sftp-drop-overlay hidden">
+                  <span>&#128228; Drop files here to upload to current folder</span>
+                </div>
+              </div>
+
+              <div class="sftp-footer">
+                <label class="sftp-follow-label" title="Automatically synchronize SFTP browser folder when cd is used in terminal">
+                  <input id="chk-sftp-follow" type="checkbox" checked />
+                  <span>Follow terminal folder</span>
+                </label>
+              </div>
+            </div>
+          </section>
+        </div>
+      </aside>
+
+      <div id="sidebar-resizer" class="resizer"></div>
+
+      <!-- Right Main Stage -->
+      <main class="main-area">
+        <!-- Find Overlay -->
+        <div id="find-bar" class="find-bar hidden">
+          <input id="find-input" type="text" placeholder="Search terminal output..." />
+          <button id="btn-find-prev" class="mini-btn">Prev</button>
+          <button id="btn-find-next" class="mini-btn">Next</button>
+          <button id="btn-find-close" class="mini-btn">x</button>
+        </div>
+
+        <!-- NovaX Home Tab View (Ultra-Clean Focus) -->
+        <div id="welcome-view" class="welcome-view">
+          <div class="home-center">
+            <div class="home-brand">
+              <div class="home-logo">
+                <svg viewBox="0 0 64 64" width="54" height="54" aria-hidden="true">
+                  <defs>
+                    <radialGradient id="novax-logo-glow" cx="50%" cy="48%" r="48%">
+                      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.34"/>
+                      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+                    </radialGradient>
+                    <linearGradient id="novax-logo-top" x1="15%" y1="10%" x2="85%" y2="90%">
+                      <stop offset="0%" stop-color="#7dd3fc"/>
+                      <stop offset="100%" stop-color="#0284c7"/>
+                    </linearGradient>
+                    <linearGradient id="novax-logo-left" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stop-color="#2563eb"/>
+                      <stop offset="100%" stop-color="#172554"/>
+                    </linearGradient>
+                    <linearGradient id="novax-logo-right" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stop-color="#6366f1"/>
+                      <stop offset="100%" stop-color="#312e81"/>
+                    </linearGradient>
+                    <linearGradient id="novax-logo-ring" x1="0%" y1="80%" x2="100%" y2="20%">
+                      <stop offset="0%" stop-color="#67e8f9"/>
+                      <stop offset="52%" stop-color="#38bdf8"/>
+                      <stop offset="100%" stop-color="#a855f7"/>
+                    </linearGradient>
+                  </defs>
+                  <circle cx="32" cy="32" r="29" fill="url(#novax-logo-glow)"/>
+                  <path d="M8.5 41.5 C4.2 31.2, 16.5 14.2, 35.8 11.4 C50.2 9.3, 59.5 15.6, 56.2 24.4"
+                        fill="none" stroke="url(#novax-logo-ring)" stroke-width="2.1" stroke-linecap="round" opacity="0.48"/>
+                  <g stroke-linejoin="round">
+                    <polygon points="32,11.5 50,21.9 32,32.3 14,21.9" fill="url(#novax-logo-top)" stroke="#60a5fa" stroke-width="0.9"/>
+                    <polygon points="14,21.9 32,32.3 32,53.1 14,42.7" fill="url(#novax-logo-left)" stroke="#60a5fa" stroke-width="0.9"/>
+                    <polygon points="50,21.9 32,32.3 32,53.1 50,42.7" fill="url(#novax-logo-right)" stroke="#60a5fa" stroke-width="0.9"/>
+                    <polyline points="14.6,22.2 32,32.3 49.4,22.2" fill="none" stroke="#e0f2fe" stroke-width="1.25" stroke-linecap="round" opacity="0.72"/>
+                    <line x1="32" y1="32.3" x2="32" y2="52.4" stroke="#e0f2fe" stroke-width="1" opacity="0.38"/>
+                  </g>
+                  <polygon points="32,15.6 43.2,22 32,28.4 20.8,22" fill="#e0f2fe" fill-opacity="0.14"/>
+                  <path d="M18.2 30.8 L24.6 35.5 L18.2 39.2" fill="none" stroke="#ffffff" stroke-width="2.55" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M25.4 41.2 L29.6 43.6" fill="none" stroke="#67e8f9" stroke-width="2.55" stroke-linecap="round"/>
+                  <path d="M36.8 34.8 L45.2 40.6 M45.2 31.8 L36.8 43.4" fill="none" stroke="#c7d2fe" stroke-width="2.2" stroke-linecap="round" opacity="0.92"/>
+                  <path d="M56.2 24.4 C59.4 33.8, 46.2 49.6, 27.6 52.6 C15.2 54.6, 10.2 48.2, 8.5 41.5"
+                        fill="none" stroke="url(#novax-logo-ring)" stroke-width="2.6" stroke-linecap="round"/>
+                  <circle cx="51.5" cy="14.5" r="5.5" fill="#7dd3fc" opacity="0.24"/>
+                  <path d="M51.5 8.2 L52.9 13.1 L57.8 14.5 L52.9 15.9 L51.5 20.8 L50.1 15.9 L45.2 14.5 L50.1 13.1 Z" fill="#ffffff"/>
+                  <circle cx="11.2" cy="44.2" r="4.2" fill="#67e8f9" opacity="0.28"/>
+                  <circle cx="11.2" cy="44.2" r="2.3" fill="#67e8f9"/>
+                </svg>
+              </div>
+              <h1 class="home-title">NovaX</h1>
+            </div>
+
+            <div class="home-search-wrap">
+              <span class="home-search-ico" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="15" height="15">
+                  <circle cx="7" cy="7" r="4.8" fill="none" stroke="currentColor" stroke-width="1.6"/>
+                  <path d="M10.7 10.7L14.2 14.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                </svg>
+              </span>
+              <input id="home-session-search" type="text" placeholder="Search sessions or type IP / host to SSH..." />
+              <span class="home-search-enter">Enter &#8629;</span>
+            </div>
+
+            <div class="home-actions">
+              <button id="btn-welcome-new-session" class="home-action-btn primary-focus">
+                <span class="home-action-plus">+</span>
+                <span>New session</span>
+              </button>
+              <button id="btn-welcome-recover" class="home-action-btn">
+                <span class="home-action-icon blue-arrow">&#8635;</span>
+                <span>Recover previous</span>
+              </button>
+            </div>
+
+            <div class="home-recent">
+              <h3>RECENT</h3>
+              <div id="welcome-session-list" class="welcome-session-list"></div>
+              <p id="welcome-empty-hint" class="home-empty-hint hidden">
+                No saved sessions yet — type an IP address above and press <code>Enter</code> to SSH
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Item 3 (1): 4-Pane Terminal Stage (Single / 2-Vertical / 2-Horizontal / 4-Quad Grid) -->
+        <div id="terminal-stage" class="terminal-stage mode-single hidden">
+          <div id="pane-1" class="terminal-pane">
+            <div class="pane-header"><span id="pane-title-1">Pane 1</span></div>
+            <div id="pane-body-1" class="pane-body"></div>
+          </div>
+          <div id="pane-2" class="terminal-pane hidden">
+            <div class="pane-header"><span id="pane-title-2">Pane 2</span></div>
+            <div id="pane-body-2" class="pane-body"></div>
+          </div>
+          <div id="pane-3" class="terminal-pane hidden">
+            <div class="pane-header"><span id="pane-title-3">Pane 3</span></div>
+            <div id="pane-body-3" class="pane-body"></div>
+          </div>
+          <div id="pane-4" class="terminal-pane hidden">
+            <div class="pane-header"><span id="pane-title-4">Pane 4</span></div>
+            <div id="pane-body-4" class="pane-body"></div>
+          </div>
+        </div>
+
+        <!-- Authentic PanRemoteMonitoring Bar -->
+        <div id="remote-monitor-bar" class="remote-monitor-bar">
+          <div id="mon-scroll-track" class="mon-scroll-track">
+            <!-- 1. Host & Distro -->
+            <div id="mon-cell-host" class="mon-cell" data-moba-hint="">
+              <span id="mon-distro-ico" class="mon-distro-ico"></span>
+              <span id="mon-source" class="mon-text">Loading...</span>
+            </div>
+
+            <!-- 2. CPU % + Black-box Scrolling Green Sparkline -->
+            <div id="mon-cell-cpu" class="mon-cell mon-cell-cpu" data-moba-hint="">
+              <div class="mon-cpu-left">
+                <svg class="mon-ico" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+                  <path d="M5 1v2M8 1v2M11 1v2M5 13v2M8 13v2M11 13v2M1 5h2M1 8h2M1 11h2M13 5h2M13 8h2M13 11h2" stroke="#eab308" stroke-width="1.3" stroke-linecap="round"/>
+                  <rect x="2.8" y="2.8" width="10.4" height="10.4" rx="1.2" fill="#16a34a" stroke="#22c55e" stroke-width="0.9"/>
+                  <rect x="5.2" y="5.2" width="5.6" height="5.6" rx="0.6" fill="#1f2937" stroke="#86efac" stroke-width="0.6"/>
+                </svg>
+                <span id="mon-cpu-val" class="mon-text">0%</span>
+              </div>
+              <div class="mon-cpu-graph-wrap">
+                <canvas id="mon-cpu-spark" class="mon-spark" width="44" height="24"></canvas>
+              </div>
+            </div>
+
+            <!-- 3. RAM (Used GB / Total GB + Monospace MB Breakdown Tooltip) -->
+            <div id="mon-cell-ram" class="mon-cell mon-cell-bar" data-moba-hint="">
+              <div id="mon-ram-bar" class="mon-bg-fill ram" style="width:0%"></div>
+              <svg class="mon-ico" viewBox="0 0 16 16" width="16" height="15" aria-hidden="true">
+                <rect x="1" y="4" width="14" height="7.5" rx="1" fill="#16a34a" stroke="#4ade80" stroke-width="0.8"/>
+                <rect x="2.8" y="5.7" width="2.5" height="3.6" fill="#18181b"/>
+                <rect x="6.7" y="5.7" width="2.5" height="3.6" fill="#18181b"/>
+                <rect x="10.6" y="5.7" width="2.5" height="3.6" fill="#18181b"/>
+                <path d="M3 12h2M7 12h2M11 12h2" stroke="#facc15" stroke-width="1.5"/>
+              </svg>
+              <span id="mon-ram-detail" class="mon-text">-- GB / -- GB</span>
+            </div>
+
+            <!-- 4. Network Upload -->
+            <div id="mon-cell-net-up" class="mon-cell" data-moba-hint="">
+              <svg class="mon-ico" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <rect x="1.5" y="1.5" width="13" height="13" rx="2" fill="#0f2922" stroke="#10b981" stroke-width="1"/>
+                <path d="M8 11.5V4.5M5 7.2L8 4.2l3 3" fill="none" stroke="#34d399" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span id="mon-net-up-val" class="mon-text">0.00 Mb/s</span>
+            </div>
+
+            <!-- 5. Network Download -->
+            <div id="mon-cell-net-down" class="mon-cell" data-moba-hint="">
+              <svg class="mon-ico" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <rect x="1.5" y="1.5" width="13" height="13" rx="2" fill="#112236" stroke="#3b82f6" stroke-width="1"/>
+                <path d="M8 4.5v7M5 8.8l3 3 3-3" fill="none" stroke="#60a5fa" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span id="mon-net-down-val" class="mon-text">0.00 Mb/s</span>
+            </div>
+
+            <!-- 6. Uptime -->
+            <div id="mon-cell-uptime" class="mon-cell" data-moba-hint="">
+              <svg class="mon-ico" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+                <rect x="1.5" y="2" width="13" height="9.5" rx="1.2" fill="#1e293b" stroke="#94a3b8" stroke-width="1"/>
+                <path d="M5.5 14h5M8 11.5V14" stroke="#94a3b8" stroke-width="1.2" stroke-linecap="round"/>
+                <circle cx="8" cy="6.8" r="3.1" fill="#16a34a"/>
+                <path d="M8 5v2l1.4 1" fill="none" stroke="#ffffff" stroke-width="1.1" stroke-linecap="round"/>
+              </svg>
+              <span id="mon-uptime-val" class="mon-text">--</span>
+            </div>
+
+            <!-- 7. Connected Users -->
+            <div id="mon-cell-users" class="mon-cell" data-moba-hint="">
+              <svg class="mon-ico" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+                <rect x="1.5" y="1.5" width="13" height="13" rx="1.5" fill="#27272a" stroke="#71717a" stroke-width="1"/>
+                <circle cx="8" cy="6.2" r="2.5" fill="#f59e0b"/>
+                <path d="M3.8 13.2c.5-2.3 2.1-3.6 4.2-3.6s3.7 1.3 4.2 3.6" fill="#eab308"/>
+              </svg>
+              <span id="mon-users-val" class="mon-text">--</span>
+            </div>
+
+            <!-- 8. Optional Processes & File Descriptors (toggle via right-click) -->
+            <div id="mon-cell-procs" class="mon-cell hidden" data-moba-hint="">
+              <span class="mon-opt-tag">PROC</span>
+              <span id="mon-procs-val" class="mon-text">--</span>
+            </div>
+            <div id="mon-cell-fd" class="mon-cell hidden" data-moba-hint="">
+              <span class="mon-opt-tag">FD</span>
+              <span id="mon-fd-val" class="mon-text">--</span>
+            </div>
+
+            <!-- 9. Mounted Disks / Partitions (/: 5% | /var/log: 11% | ...) -->
+            <div id="mon-disks-container" class="mon-disks-container"></div>
+          </div>
+
+          <!-- Right Scroll & Close Controls -->
+          <div class="mon-right-controls">
+            <div id="mon-scroll-btns" class="mon-scroll-btns">
+              <button type="button" id="btn-mon-scroll-left" class="mon-nav-btn" data-moba-hint="Scroll remote monitoring bar left">
+                <svg viewBox="0 0 14 14" width="12" height="12"><path d="M11 7H3M6.2 3.8L3 7l3.2 3.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button type="button" id="btn-mon-scroll-right" class="mon-nav-btn" data-moba-hint="Scroll remote monitoring bar right">
+                <svg viewBox="0 0 14 14" width="12" height="12"><path d="M3 7h8M7.8 3.8L11 7l-3.2 3.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+            <button type="button" id="btn-mon-close" class="mon-close-btn" data-moba-hint="Close remote monitoring bar">
+              <svg viewBox="0 0 16 16" width="14" height="14">
+                <circle cx="8" cy="8" r="6.5" fill="#dc2626"/>
+                <path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- Bottom Status Bar -->
+    <footer class="statusbar">
+      <div class="status-left">
+        <span id="status-dot" class="status-dot idle"></span>
+        <span id="status-text" class="status-msg">Ready</span>
+      </div>
+      <div class="status-right">
+        <span id="status-multiexec" class="badge hidden">MULTI-EXEC ON</span>
+        <span id="status-size">Ready</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Session Settings Wizard Modal (12 Session Type Buttons + Sub-tabs) -->
+  <div id="session-modal" class="modal-backdrop hidden">
+    <div class="modal wizard-modal">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-title-icon">&#128421;</span>
+          <h2 id="modal-title">Session settings</h2>
+        </div>
+        <button id="btn-modal-close" class="mini-btn">x</button>
+      </div>
+
+      <div class="wiz-type-strip" id="wiz-type-strip">
+        <button type="button" class="wiz-type-btn active" data-wiz-type="ssh">
+          <span class="wiz-ico">&#128273;</span>
+          <span>SSH</span>
+        </button>
+        <button type="button" class="wiz-type-btn" data-wiz-type="telnet">
+          <span class="wiz-ico">&gt;_</span>
+          <span>Telnet</span>
+        </button>
+        <button type="button" class="wiz-type-btn" data-wiz-type="sftp">
+          <span class="wiz-ico" style="color:#4ade80">&#128274;</span>
+          <span>SFTP</span>
+        </button>
+      </div>
+
+      <form id="session-form" class="modal-body">
+        <input type="hidden" id="field-id" />
+        <input type="hidden" id="field-type" value="ssh" />
+
+        <fieldset class="wiz-fieldset" id="wiz-basic-box">
+          <legend id="wiz-basic-legend">Basic SSH settings</legend>
+          <div id="group-ssh">
+            <div class="basic-ssh-row">
+              <div class="basic-ssh-field host-field">
+                <label for="field-host">Remote host <span style="color:#ef4444">*</span></label>
+                <input id="field-host" type="text" />
+              </div>
+              <div class="basic-ssh-field user-field">
+                <label for="field-username">Username</label>
+                <div class="user-combo-wrap">
+                  <input id="field-username" type="text" />
+                  <select id="field-credential" title="Use saved Credential">
+                    <option value=""></option>
+                  </select>
+                </div>
+                <button type="button" id="btn-manage-credentials" class="cred-gear-btn" title="NovaX passwords &amp; credentials">&#128101;&#128273;</button>
+              </div>
+              <div class="basic-ssh-field port-field">
+                <label for="field-port">Port</label>
+                <input id="field-port" type="number" value="22" min="1" max="65535" />
+              </div>
+            </div>
+          </div>
+
+          <div id="group-local" class="hidden">
+            <div class="form-grid">
+              <div class="form-row">
+                <label>Terminal shell</label>
+                <select id="field-shell">
+                  <option value="powershell.exe">Windows PowerShell (powershell.exe)</option>
+                  <option value="cmd.exe">Command Prompt (cmd.exe)</option>
+                  <option value="wsl.exe">Ubuntu / WSL (wsl.exe)</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <label>Startup directory</label>
+                <input id="field-cwd" type="text" placeholder="Default user home folder" />
+              </div>
+            </div>
+          </div>
+        </fieldset>
+
+        <div class="wiz-subtabs">
+          <button type="button" class="wiz-subtab active" data-subtab="advanced">Advanced settings</button>
+          <button type="button" class="wiz-subtab" data-subtab="terminal">Terminal settings</button>
+          <button type="button" class="wiz-subtab" data-subtab="network">Network settings</button>
+        </div>
+
+        <div class="wiz-subpanel active" id="subpanel-advanced">
+          <div class="form-grid">
+            <div class="form-row">
+              <label>SSH-browser type</label>
+              <select id="field-browser-type">
+                <option value="sftp">SFTP protocol (recommended)</option>
+                <option value="scp">SCP (enhanced speed)</option>
+                <option value="none">None</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Password (optional)</label>
+              <input id="field-password" type="password" placeholder="••••••••" />
+            </div>
+          </div>
+          <div class="form-row">
+            <label>Execute command at startup</label>
+            <input id="field-startup-cmd" type="text" placeholder="e.g. cd /var/log && ls -la" />
+          </div>
+          <div class="form-row">
+            <label>Use private key</label>
+            <div class="inline-picker">
+              <input id="field-keypath" type="text" placeholder="C:\Users\...\id_ed25519" />
+              <button type="button" id="btn-pick-key" class="mini-btn">Browse...</button>
+            </div>
+          </div>
+          <div class="wiz-checks-row">
+            <label class="checkbox-inline"><input id="chk-compression" type="checkbox" /> Compression</label>
+            <label class="checkbox-inline"><input id="chk-follow-folder" type="checkbox" checked /> Follow terminal folder</label>
+          </div>
+        </div>
+
+        <div class="wiz-subpanel" id="subpanel-terminal">
+          <div class="form-grid">
+            <div class="form-row">
+              <label>Terminal font settings</label>
+              <select id="field-font">
+                <option value="Consolas">Consolas (Default Monospace)</option>
+                <option value="Cascadia Mono">Cascadia Mono</option>
+                <option value="Courier New">Courier New</option>
+              </select>
+            </div>
+            <div class="form-row small">
+              <label>Font size</label>
+              <input id="field-fontsize" type="number" value="14" min="9" max="24" />
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-row">
+              <label>Color scheme</label>
+              <div class="inline-picker">
+                <select id="field-scheme" style="flex:1">
+                  <option value="Current global color theme">Current global color theme</option>
+                  <option value="Dark background / Light text">Dark background / Light text</option>
+                  <option value="Light background / Dark text">Light background / Dark text</option>
+                  <option value="Solarized dark">Solarized dark</option>
+                  <option value="Solarized light">Solarized light</option>
+                  <option value="Soft pastel">Soft pastel</option>
+                  <option value="Bright">Bright</option>
+                  <option value="Monokai">Monokai</option>
+                  <option value="AfterGlow">AfterGlow</option>
+                  <option value="Monochrome">Monochrome</option>
+                  <option value="Custom color theme">Custom color theme</option>
+                </select>
+                <button type="button" id="btn-session-customize-colors" class="mini-btn" data-moba-hint="Customize terminal colors scheme<br>Choose each individual color for terminal text, background and cursor">Customize...</button>
+              </div>
+            </div>
+            <div class="form-row small">
+              <label>Scrollback lines</label>
+              <input id="field-scrollback" type="number" value="5000" min="500" max="50000" step="500" />
+            </div>
+          </div>
+          <div class="wiz-checks-row">
+            <label class="checkbox-inline"><input id="field-cursor-blink" type="checkbox" checked /> Cursor blink</label>
+          </div>
+        </div>
+
+        <div class="wiz-subpanel" id="subpanel-network">
+          <div class="jumphost-center-row">
+            <button type="button" id="btn-open-jumphosts" class="jumphost-banner-btn">
+              <span class="jh-flow-icons">&#128100; &#10142; &#128421; &#10142; &#128451;</span>
+              <span>SSH gateway (jump host)</span>
+              <span id="jumphost-count-badge" class="jumphost-badge">0 hops</span>
+            </button>
+          </div>
+
+          <fieldset class="wiz-fieldset" style="padding:8px 10px">
+            <legend>Proxy settings (experimental)</legend>
+            <div class="proxy-grid">
+              <div class="form-row">
+                <label>Proxy type</label>
+                <select id="field-proxy-type">
+                  <option value="none">None</option>
+                  <option value="ssh_forwarding">SSH forwarding</option>
+                  <option value="http">Http</option>
+                  <option value="socks5">Socks5</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <label>Host</label>
+                <input id="field-proxy-host" type="text" placeholder="10.251.100.37" />
+              </div>
+              <div class="form-row">
+                <label>Login</label>
+                <input id="field-proxy-login" type="text" placeholder="root" />
+              </div>
+              <div class="form-row small">
+                <label>Port</label>
+                <input id="field-proxy-port" type="number" value="22" min="1" max="65535" />
+              </div>
+              <div class="form-row">
+                <label>Password</label>
+                <input id="field-proxy-pass" type="password" placeholder="(optional)" />
+              </div>
+            </div>
+          </fieldset>
+
+          <div class="wiz-checks-row">
+            <label class="checkbox-inline"><input id="chk-ssh-keepalive" type="checkbox" checked /> SSH keepalive (every 60s)</label>
+          </div>
+        </div>
+
+        <div id="save-bookmark-card" class="save-bookmark-card">
+          <label class="save-bookmark-header" for="field-save">
+            <div class="save-bookmark-left">
+              <input id="field-save" type="checkbox" class="save-bookmark-chk" />
+              <span id="save-bookmark-switch" class="save-bookmark-switch"></span>
+              <span class="save-bookmark-star">&#9733;</span>
+              <div class="save-bookmark-texts">
+                <span id="save-bookmark-title" class="save-bookmark-title">Save session to User sessions tree</span>
+                <span id="save-bookmark-sub" class="save-bookmark-sub">Set bookmark name, folder, icon, comments &amp; tab color</span>
+              </div>
+            </div>
+            <span id="save-bookmark-chevron" class="save-bookmark-chevron">
+              <svg viewBox="0 0 12 12" width="13" height="13"><path d="M2.5 4.2L6 7.8 9.5 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+          </label>
+
+          <div id="save-bookmark-body" class="save-bookmark-body hidden">
+            <div class="form-grid">
+              <div class="form-row" id="bm-row-name">
+                <label>Session name (Bookmark title)</label>
+                <input id="field-name" type="text" placeholder="e.g. ELK_DB1 or Production Web01" />
+              </div>
+              <div class="form-row">
+                <label>Create session in folder</label>
+                <input id="field-folder" type="text" list="existing-folders-datalist" placeholder="(Root — User sessions)" value="" />
+                <datalist id="existing-folders-datalist"></datalist>
+              </div>
+            </div>
+            <div class="form-grid">
+              <div class="form-row" id="bm-row-comments">
+                <label>Comments</label>
+                <input id="field-comments" type="text" placeholder="Optional notes for this session" />
+              </div>
+              <div class="form-row" style="justify-content:flex-end">
+                <label class="checkbox-inline"><input id="field-lock-title" type="checkbox" /> Lock terminal title</label>
+              </div>
+            </div>
+            <div class="bookmark-icon-row" style="justify-content:space-between">
+              <div style="display:flex;align-items:center;gap:10px">
+                <input type="hidden" id="field-icon" value="" />
+                <button type="button" id="btn-pick-session-icon" class="moba-btn icon-picker-trigger">
+                  <span>Session Icon</span>
+                  <span id="session-icon-preview" class="session-icon-preview"></span>
+                </button>
+                <span class="editor-hint">Click to choose icon</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px">
+                <label class="checkbox-inline"><input id="field-use-tab-color" type="checkbox" /> Customize tab color</label>
+                <input id="field-tab-color" type="color" value="#2563eb" style="width:36px;height:26px;padding:1px" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer" style="justify-content:flex-end">
+          <div class="modal-btns">
+            <button type="submit" class="moba-btn primary">&#10004; OK</button>
+            <button type="button" id="btn-modal-cancel" class="moba-btn">Cancel</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Built-in MobaTextEditor Modal -->
+  <div id="editor-modal" class="modal-backdrop hidden">
+    <div class="modal editor-modal">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-title-icon">&#128221;</span>
+          <h2 id="editor-title">NovaX Text Editor</h2>
+        </div>
+        <button id="btn-editor-close" class="mini-btn">x</button>
+      </div>
+      <div class="editor-pathbar">
+        <span id="editor-filepath" class="editor-filepath">/path/to/file.txt</span>
+        <span id="editor-status" class="editor-status">UTF-8</span>
+      </div>
+      <textarea id="editor-textarea" class="editor-textarea" spellcheck="false"></textarea>
+      <div class="modal-footer editor-footer">
+        <span class="editor-hint">Ctrl+S to save directly back to server/disk</span>
+        <div class="modal-btns">
+          <button type="button" id="btn-editor-save" class="moba-btn primary">&#128190; Save</button>
+          <button type="button" id="btn-editor-cancel" class="moba-btn">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Reusable Input Dialog (replaces unsupported window.prompt in Electron) -->
+  <div id="input-modal" class="modal-backdrop hidden">
+    <div class="modal" style="width:400px">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-title-icon">&#128193;</span>
+          <h2 id="input-modal-title">Input</h2>
+        </div>
+        <button id="btn-input-close" class="mini-btn">x</button>
+      </div>
+      <form id="input-modal-form" class="modal-body">
+        <div class="form-row">
+          <label id="input-modal-label">Name</label>
+          <input id="input-modal-field" type="text" required />
+        </div>
+        <div class="modal-footer">
+          <span></span>
+          <div class="modal-btns">
+            <button type="submit" class="moba-btn primary">OK</button>
+            <button type="button" id="btn-input-cancel" class="moba-btn">Cancel</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MobaXterm Folder Properties Modal (Name + Folder Icon) -->
+  <div id="folder-modal" class="modal-backdrop hidden">
+    <div class="modal icon-picker-modal" style="width:410px">
+      <div class="modal-header icon-picker-header">
+        <div class="modal-title-wrap">
+          <span class="modal-title-icon" style="display:inline-flex;align-items:center">
+            <svg viewBox="0 0 24 20" width="18" height="15">
+              <path d="M1.5 3.5A1.5 1.5 0 0 1 3 2h5.2l2.1 2.2H21A1.5 1.5 0 0 1 22.5 5.7v11.3a1.5 1.5 0 0 1-1.5 1.5H3a1.5 1.5 0 0 1-1.5-1.5V3.5z" fill="#ca8a04" stroke="#a16207" stroke-width="0.9"/>
+              <rect x="3.5" y="5" width="17" height="3.5" rx="0.7" fill="#fef9c3"/>
+              <path d="M1.2 8A1.2 1.2 0 0 1 2.4 6.8h19.2a1.2 1.2 0 0 1 1.15 1.5l-1.35 9a1.4 1.4 0 0 1-1.4 1.2H2.6a1.4 1.4 0 0 1-1.4-1.2L1.2 8z" fill="#facc15" stroke="#ca8a04" stroke-width="0.85"/>
+            </svg>
+          </span>
+          <h2 id="folder-modal-title">Folder properties</h2>
+        </div>
+        <button type="button" id="btn-folder-modal-close" class="mini-btn">x</button>
+      </div>
+      <form id="folder-modal-form" class="modal-body" style="gap:12px">
+        <input type="hidden" id="folder-modal-oldname" value="" />
+        <input type="hidden" id="folder-modal-parent" value="" />
+        <input type="hidden" id="folder-modal-icon" value="" />
+        <div id="folder-modal-parent-hint" class="editor-hint hidden"></div>
+        <div class="form-row">
+          <label for="folder-modal-name">Folder name</label>
+          <input id="folder-modal-name" type="text" placeholder="e.g. Database" required />
+        </div>
+        <div class="bookmark-icon-row">
+          <button type="button" id="btn-pick-folder-icon" class="moba-btn icon-picker-trigger">
+            <span>Folder Icon</span>
+            <span id="folder-icon-preview" class="session-icon-preview"></span>
+          </button>
+          <span class="editor-hint">Click to choose folder icon</span>
+        </div>
+        <div class="icon-picker-footer" style="gap:10px">
+          <button type="submit" class="moba-btn primary">&#10004; OK</button>
+          <button type="button" id="btn-folder-modal-cancel" class="moba-btn">&#10006; Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MobaXterm Jump Hosts Configuration Modal -->
+  <div id="jumphost-modal" class="modal-backdrop hidden">
+    <div class="modal icon-picker-modal" style="width:660px">
+      <div class="modal-header icon-picker-header">
+        <div class="modal-title-wrap">
+          <h2>NovaX jump hosts configuration</h2>
+        </div>
+        <button id="btn-jh-close" class="mini-btn">x</button>
+      </div>
+      <div class="modal-body" style="gap:10px;align-items:center">
+        <div class="icon-picker-section-title">Define one or several SSH jump hosts</div>
+        <div class="editor-hint">(Jump through one or several SSH servers in order to reach your end-server)</div>
+
+        <div id="jumphost-list" class="jumphost-list"></div>
+
+        <button type="button" id="btn-jh-add" class="moba-btn">
+          <span style="color:#22c55e;font-weight:bold">+</span> Add another jump host
+        </button>
+
+        <div class="icon-picker-footer">
+          <button type="button" id="btn-jh-ok" class="moba-btn primary">&#10004; OK</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- NovaX Passwords & Credentials Settings Modal -->
+  <div id="credentials-modal" class="modal-backdrop hidden">
+    <div class="modal icon-picker-modal" style="width:680px">
+      <div class="modal-header icon-picker-header">
+        <div class="modal-title-wrap">
+          <h2>NovaX passwords settings</h2>
+        </div>
+        <button id="btn-cred-close" class="mini-btn">x</button>
+      </div>
+      <div class="modal-body" style="gap:10px">
+        <div class="cred-top-bar">
+          <div class="cred-radio-group">
+            <span>Save sessions passwords:</span>
+            <label><input type="radio" name="save-pw-mode" value="always" /> Always</label>
+            <label><input type="radio" name="save-pw-mode" value="never" /> Never</label>
+            <label><input type="radio" name="save-pw-mode" value="ask" checked /> Ask</label>
+          </div>
+          <label class="checkbox-inline"><input type="checkbox" id="chk-save-passphrases" /> Save SSH keys passphrases as well</label>
+        </div>
+
+        <div class="cred-main-layout">
+          <div class="cred-left-col">
+            <div class="wiz-subtabs">
+              <button type="button" class="wiz-subtab cred-tab-btn" data-cred-kind="password">&#128273; Passwords</button>
+              <button type="button" class="wiz-subtab cred-tab-btn active" data-cred-kind="credential">&#128100; Credentials</button>
+            </div>
+
+            <div class="tunnel-list-wrap" style="height:210px;border-top:none">
+              <table class="moba-table">
+                <thead id="cred-thead">
+                  <tr>
+                    <th>Name</th>
+                    <th>Username</th>
+                    <th>Password</th>
+                  </tr>
+                </thead>
+                <tbody id="cred-tbody"></tbody>
+              </table>
+            </div>
+
+            <!-- Inline New/Edit Credential Form -->
+            <form id="cred-inline-form" class="cred-inline-form hidden">
+              <input type="hidden" id="cred-edit-id" />
+              <input id="cred-edit-name" type="text" placeholder="Credential name (e.g. Zabbix)" required />
+              <input id="cred-edit-user" type="text" placeholder="Username (e.g. root)" required />
+              <input id="cred-edit-pass" type="password" placeholder="Password" />
+              <button type="submit" class="moba-btn primary">Save</button>
+              <button type="button" id="btn-cred-inline-cancel" class="moba-btn">Cancel</button>
+            </form>
+
+            <div class="cred-actions-row">
+              <button type="button" id="btn-cred-show" class="moba-btn">&#128065; Show passwords</button>
+              <button type="button" id="btn-cred-del-selected" class="moba-btn">Delete selected</button>
+              <button type="button" id="btn-cred-del-all" class="moba-btn">Delete all</button>
+              <button type="button" id="btn-cred-export" class="moba-btn">Export to file</button>
+              <button type="button" id="btn-cred-new" class="moba-btn primary">+ New</button>
+              <button type="button" id="btn-cred-edit" class="moba-btn">Edit</button>
+            </div>
+          </div>
+
+          <div class="cred-key-art" aria-hidden="true">
+            <svg viewBox="0 0 64 64" width="54" height="54">
+              <circle cx="22" cy="22" r="14" fill="#f59e0b" stroke="#fbbf24" stroke-width="2"/>
+              <circle cx="19" cy="19" r="4" fill="#141416"/>
+              <path d="M32 28l24 24-6 6-5-5-4 4-5-5-4 4-8-8" fill="#f59e0b" stroke="#fbbf24" stroke-width="1.5"/>
+            </svg>
+          </div>
+        </div>
+
+        <div class="cred-bottom-storage">
+          <span>Choose where to save passwords:</span>
+          <label><input type="radio" name="cred-storage" value="profile" checked /> User profile</label>
+          <label><input type="radio" name="cred-storage" value="config" /> Configuration file</label>
+        </div>
+
+        <div class="icon-picker-footer" style="gap:10px">
+          <button type="button" id="btn-master-password-open" class="moba-btn">&#128274; Master Password settings</button>
+          <button type="button" id="btn-cred-ok" class="moba-btn primary">&#10004; OK</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- NovaX "Please choose an icon" Modal -->
+  <div id="icon-picker-modal" class="modal-backdrop hidden">
+    <div class="modal icon-picker-modal">
+      <div class="modal-header icon-picker-header">
+        <div class="modal-title-wrap">
+          <h2>NovaX</h2>
+        </div>
+        <button id="btn-icon-picker-close" class="mini-btn">x</button>
+      </div>
+      <div class="modal-body icon-picker-body">
+        <div class="icon-picker-section-title">Please choose an icon</div>
+        <div id="builtin-icon-grid" class="icon-grid"></div>
+
+        <div class="icon-picker-section-title" style="margin-top:8px">Custom icons</div>
+        <div id="custom-icon-grid" class="custom-icons-row"></div>
+
+        <div class="icon-picker-footer">
+          <button type="button" id="btn-icon-picker-cancel" class="moba-btn">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Global NovaX Configuration Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal icon-picker-modal" style="width:680px">
+      <div class="modal-header icon-picker-header">
+        <div class="modal-title-wrap">
+          <span class="modal-title-icon">&#9881;</span>
+          <h2>NovaX Configuration</h2>
+        </div>
+        <button id="btn-settings-close" class="mini-btn">x</button>
+      </div>
+      <form id="settings-form" class="modal-body" style="gap:12px">
+        <div class="wiz-subtabs">
+          <button type="button" class="wiz-subtab active" data-settings-tab="general">&#129513; General</button>
+          <button type="button" class="wiz-subtab" data-settings-tab="terminal">&gt;_ Terminal</button>
+          <button type="button" class="wiz-subtab" data-settings-tab="ssh">&#128273; SSH</button>
+          <button type="button" class="wiz-subtab" data-settings-tab="security">&#128274; Security</button>
+        </div>
+
+        <div class="wiz-subpanel active" id="settings-panel-general">
+          <div class="gen-dir-row">
+            <span class="gen-dir-ico">&#127968;</span>
+            <label for="set-home-dir" style="min-width:170px" data-moba-hint="Choose a folder to use as your HOME directory.<br>This directory will persist upon restarts, so you can store your SSH keys in it.">Terminal home directory:</label>
+            <div class="inline-picker" style="flex:1">
+              <input id="set-home-dir" type="text" placeholder="Default user home directory" data-moba-hint="Choose a folder to use as your HOME directory.<br>This directory will persist upon restarts, so you can store your SSH keys in it." />
+              <button type="button" id="btn-set-browse-home" class="mini-btn" data-moba-hint="Browse Home folder" style="color:#facc15">&#128193;</button>
+            </div>
+          </div>
+
+          <div class="gen-dir-row" style="margin-top:8px">
+            <span class="gen-dir-ico">&#128196;</span>
+            <label for="set-text-editor" style="min-width:170px" data-moba-hint="Define the text editor that will be used for text files edition.<br>By default, NovaX will use its embedded text editor &quot;NovaX Text Editor&quot;.">Default text editor program:</label>
+            <div class="inline-picker" style="flex:1">
+              <input id="set-text-editor" type="text" value="&lt;NovaX Text Editor&gt;" data-moba-hint="Define the text editor that will be used for text files edition.<br>By default, NovaX will use its embedded text editor &quot;NovaX Text Editor&quot;." />
+              <button type="button" id="btn-set-browse-editor" class="mini-btn" data-moba-hint="Select external text editor program (.exe)" style="color:#60a5fa">&#128196;</button>
+            </div>
+            <button type="button" id="btn-set-reset-editor" class="mini-btn" data-moba-hint="Reset to embedded NovaX Text Editor" style="color:#f87171">&#10006;</button>
+          </div>
+
+          <div class="moba-gen-menu-box" style="margin-top:12px">
+            <button type="button" id="btn-set-open-creds" class="moba-gen-menu-item" data-moba-hint="Configure password management:<br>- Define whether to store passwords<br>- Define a master password<br>- Manage stored passwords">
+              <span class="moba-gen-ico" style="color:#f59e0b">&#128273;</span>
+              <span>NovaX passwords management</span>
+            </button>
+            <button type="button" id="btn-set-edit-presets" class="moba-gen-menu-item" data-moba-hint="Edit the default values for each new session">
+              <span class="moba-gen-ico" style="color:#facc15">&#11088;</span>
+              <span>Edit my sessions presets</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="wiz-subpanel" id="settings-panel-terminal">
+          <fieldset class="wiz-fieldset term-cfg-fieldset">
+            <legend>Default terminal look and feel</legend>
+            <div class="term-look-btns">
+              <button type="button" id="btn-default-color-settings" class="moba-btn term-sub-btn" data-moba-hint="Customize terminal colors scheme<br>Choose each individual color for terminal text, background and cursor">
+                <span class="term-color-wheel-ico" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" width="14" height="14">
+                    <rect x="0.5" y="0.5" width="15" height="15" rx="2" fill="#18181b" stroke="#a1a1aa" stroke-width="1"/>
+                    <path d="M8 2.2A5.8 5.8 0 0 1 13.8 8H8Z" fill="#ef4444"/>
+                    <path d="M13.8 8A5.8 5.8 0 0 1 8 13.8V8Z" fill="#eab308"/>
+                    <path d="M8 13.8A5.8 5.8 0 0 1 2.2 8H8Z" fill="#22c55e"/>
+                    <path d="M2.2 8A5.8 5.8 0 0 1 8 2.2V8Z" fill="#3b82f6"/>
+                    <circle cx="8" cy="8" r="2.1" fill="#f4f4f5"/>
+                  </svg>
+                </span>
+                <span>Default color settings</span>
+              </button>
+            </div>
+
+            <div class="term-inline-row" style="margin-top:8px">
+              <label for="set-syntax-highlight" style="min-width:135px" data-moba-hint="Select syntax coloration rules applied to terminal output">Syntax highlighting:</label>
+              <select id="set-syntax-highlight" style="flex:1" data-moba-hint="Select syntax coloration rules applied to terminal output">
+                <option value="standard">Standard keywords (OK/warning/error/...)</option>
+                <option value="shell">Unix shell script</option>
+                <option value="cisco">Cisco (network configuration)</option>
+                <option value="perl">Perl syntax</option>
+                <option value="sql">SQL syntax</option>
+                <option value="none">None</option>
+              </select>
+            </div>
+          </fieldset>
+
+          <fieldset class="wiz-fieldset term-cfg-fieldset">
+            <legend>Terminal features</legend>
+            <div class="term-inline-row" style="justify-content:space-between">
+              <label class="checkbox-inline" data-moba-hint="Use the right mouse button for pasting<br><br><u>Note</u>: when this option is checked, contextual menu is still available using <b>Ctrl+Right-click</b> or <b>Shift+Right-click</b>"><input id="set-paste-rightclick" type="checkbox" checked /> Paste using right-click</label>
+              <button type="button" id="btn-term-paste-warn" class="moba-btn term-sub-btn" data-moba-hint="Choose which warnings should be displayed before pasting to the terminal">
+                <span style="color:#f59e0b">&#9888;</span> Paste warning settings
+              </button>
+              <label class="checkbox-inline" data-moba-hint="Show a confirmation dialog on terminal close request, when a session is still running inside it"><input id="set-close-prompt" type="checkbox" /> Close prompt</label>
+            </div>
+
+            <div id="term-drawer-pastewarn" class="term-sub-drawer hidden">
+              <label class="checkbox-inline" data-moba-hint="Display a confirmation dialog before pasting multi-line text into the terminal"><input id="set-paste-warn-multiline" type="checkbox" checked /> Warn before pasting multiple lines into terminal</label>
+            </div>
+
+            <div class="term-inline-row" style="margin-top:8px">
+              <label class="checkbox-inline" style="white-space:nowrap" data-moba-hint="Check this option if you want to copy all terminal activity to a text file for further analysis"><input id="set-log-enabled" type="checkbox" checked /> Log terminal output to the following directory</label>
+              <div class="inline-picker" style="flex:1">
+                <input id="set-log-dir" type="text" placeholder="_MyDocuments_\NovaX_Logs" data-moba-hint="Choose the folder where terminal log files will be saved" />
+                <button type="button" id="btn-set-browse-log" class="mini-btn" data-moba-hint="Browse log directory" style="color:#facc15">&#128193;</button>
+              </div>
+            </div>
+
+            <div class="term-inline-row" style="margin-top:8px">
+              <label for="set-log-filename" data-moba-hint="Select the log file name<br><br>You can use the following variables:<br>- <b>&amp;S</b>: session type (ssh, telnet, rsh, etc...)<br>- <b>&amp;H</b>: remote hostname<br>- <b>&amp;U</b>: remote user name<br>- <b>&amp;P</b>: remote port number<br>- <b>&amp;Y</b>: current year<br>- <b>&amp;M</b>: current month<br>- <b>&amp;D</b>: current day of the month<br>- <b>&amp;T</b>: current time, as six digits (HHMMSS)<br>- <b>&amp;C</b>: current local computer name<br>- <b>&amp;L</b>: current windows login name<br>- <b>&amp;N</b>: session name<br><br>Default filename is:<br>[<b>&amp;S</b> <b>&amp;U</b>@<b>&amp;H</b>] (<b>&amp;Y</b>-<b>&amp;M</b>-<b>&amp;D</b>_<b>&amp;T</b>) <b>&amp;N</b>">Log filename:</label>
+              <div class="inline-picker log-filename-wrap" style="width:175px">
+                <input id="set-log-filename" type="text" value="&lt;default&gt;" autocomplete="off" data-moba-hint="Select the log file name<br><br>You can use the following variables:<br>- <b>&amp;S</b>: session type (ssh, telnet, rsh, etc...)<br>- <b>&amp;H</b>: remote hostname<br>- <b>&amp;U</b>: remote user name<br>- <b>&amp;P</b>: remote port number<br>- <b>&amp;Y</b>: current year<br>- <b>&amp;M</b>: current month<br>- <b>&amp;D</b>: current day of the month<br>- <b>&amp;T</b>: current time, as six digits (HHMMSS)<br>- <b>&amp;C</b>: current local computer name<br>- <b>&amp;L</b>: current windows login name<br>- <b>&amp;N</b>: session name<br><br>Default filename is:<br>[<b>&amp;S</b> <b>&amp;U</b>@<b>&amp;H</b>] (<b>&amp;Y</b>-<b>&amp;M</b>-<b>&amp;D</b>_<b>&amp;T</b>) <b>&amp;N</b>" />
+                <button type="button" id="btn-set-reset-logname" class="mini-btn" data-moba-hint="Reset to &lt;default&gt;" style="color:#4ade80">&#8635;</button>
+                <div id="log-filename-tooltip" class="moba-logname-tooltip hidden">
+                  <div class="moba-logname-title">Select the log file name</div>
+                  <div class="moba-logname-sub">You can use the following variables:</div>
+                  <ul class="moba-logname-vars">
+                    <li>- <b>&amp;S</b>: session type (ssh, telnet, rsh, etc...)</li>
+                    <li>- <b>&amp;H</b>: remote hostname</li>
+                    <li>- <b>&amp;U</b>: remote user name</li>
+                    <li>- <b>&amp;P</b>: remote port number</li>
+                    <li>- <b>&amp;Y</b>: current year</li>
+                    <li>- <b>&amp;M</b>: current month</li>
+                    <li>- <b>&amp;D</b>: current day of the month</li>
+                    <li>- <b>&amp;T</b>: current time, as six digits (HHMMSS)</li>
+                    <li>- <b>&amp;C</b>: current local computer name</li>
+                    <li>- <b>&amp;L</b>: current windows login name</li>
+                    <li>- <b>&amp;N</b>: session name</li>
+                  </ul>
+                  <div class="moba-logname-footer">
+                    Default filename is:<br />
+                    <b>[&amp;S &amp;U@&amp;H] (&amp;Y-&amp;M-&amp;D_&amp;T) &amp;N</b>
+                  </div>
+                </div>
+              </div>
+              <label for="set-log-type" style="margin-left:8px" data-moba-hint="Select the log format:<br>- Printable output: only log the text which is written onto the terminal<br>- All session output: log everything, text and control characters<br>- Printable output with timestamps: same as the first entry with additional timestamps">Log type:</label>
+              <div class="log-type-wrap" style="flex:1">
+                <select id="set-log-type" style="width:100%" data-moba-hint="Select the log format:<br>- Printable output: only log the text which is written onto the terminal<br>- All session output: log everything, text and control characters<br>- Printable output with timestamps: same as the first entry with additional timestamps">
+                  <option value="printable">Printable output</option>
+                  <option value="all">All session output</option>
+                  <option value="timestamps">Printable output with timestamps</option>
+                </select>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset class="wiz-fieldset term-cfg-fieldset">
+            <legend>Local shell settings</legend>
+            <div class="term-inline-row" style="justify-content:center">
+              <label for="set-default-shell" data-moba-hint="Choose your default local shell:<br><br>- <b>Windows Powershell</b>: Windows PowerShell program<br>- <b>Command Prompt</b>: Windows Cmd program<br>- <b>PowerShell 7</b>: Cross-platform PowerShell 7 (pwsh.exe)">Local terminal environment:</label>
+              <div class="shell-env-select-wrap" style="width:270px" data-moba-hint="Choose your default local shell:<br><br>- <b>Windows Powershell</b>: Windows PowerShell program<br>- <b>Command Prompt</b>: Windows Cmd program<br>- <b>PowerShell 7</b>: Cross-platform PowerShell 7 (pwsh.exe)">
+                <span class="ps-env-badge">&gt;_</span>
+                <select id="set-default-shell">
+                  <option value="powershell.exe">Windows Powershell</option>
+                  <option value="cmd.exe">Command Prompt (cmd.exe)</option>
+                  <option value="pwsh.exe">PowerShell 7 (pwsh.exe)</option>
+                </select>
+              </div>
+            </div>
+            <div class="term-inline-row" style="justify-content:space-between;margin-top:8px">
+              <label class="checkbox-inline" data-moba-hint="Check this option if you want the backspace key to send <b>^H</b><br>Uncheck this if you want the backspace key to send <b>^?</b>"><input id="set-backspace-ctrlh" type="checkbox" /> Backspace sends ^H</label>
+              <label class="checkbox-inline" data-moba-hint="Append Windows PATH to the shell environment<br>This allows you to launch Windows commands like &quot;ipconfig&quot;"><input id="set-use-win-path" type="checkbox" checked /> Use Windows PATH</label>
+              <div class="term-inline-row" style="gap:6px">
+                <label for="set-prompt-type" data-moba-hint="Define the local shell prompt type">Prompt type:</label>
+                <select id="set-prompt-type" style="width:145px" data-moba-hint="Define the local shell prompt type">
+                  <option value="standard">Standard</option>
+                  <option value="nosep">No separation line</option>
+                  <option value="modern" selected>Modern</option>
+                </select>
+              </div>
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="wiz-subpanel" id="settings-panel-ssh">
+          <fieldset class="wiz-fieldset" style="padding:10px 12px">
+            <legend>SSH-browser settings</legend>
+            <div class="ssh-settings-grid">
+              <label class="checkbox-inline" data-moba-hint="The SSH-browser is a graphical remote file browser which is displayed in the sidebar.<br>It allows you to browse your remote server content using the secure SSH connection."><input id="set-ssh-enable-browser" type="checkbox" checked /> Enable graphical SSH-browser</label>
+              <label class="checkbox-inline" data-moba-hint="When this option is checked, the left sidebar will switch to show the graphical SSH-browser as soon as a SSH connection is made"><input id="set-ssh-auto-switch-browser" type="checkbox" checked /> Automatically switch to SSH-browser tab after login</label>
+              <label class="checkbox-inline" data-moba-hint="Check this setting if you want to display the &quot;remote monitoring&quot; bar below each SSH session.<br>With this setting enabled, you can monitor resources usage (CPU/RAM/Network/disk/...) of your remote servers while connected using SSH.<br><b>Note</b>: this setting does not work with any Unix system"><input id="set-ssh-remote-monitoring" type="checkbox" checked /> Remote-monitoring</label>
+              <label class="checkbox-inline" data-moba-hint="Check this setting if you want to preserve files dates when transferring them through graphical SSH-browser"><input id="set-ssh-preserve-dates" type="checkbox" checked /> Preserve files dates during SSH-browser transfers</label>
+              <label class="checkbox-inline" data-moba-hint="Automatically make the graphical SSH-browser follow the current terminal working directory by default"><input id="set-follow-folder" type="checkbox" checked /> Follow terminal folder by default</label>
+            </div>
+          </fieldset>
+
+          <fieldset class="wiz-fieldset" style="padding:10px 12px">
+            <legend>SSH settings</legend>
+            <div class="basic-ssh-field" style="margin-bottom:8px;max-width:420px">
+              <label for="set-ssh-default-login" data-moba-hint="Specify a default login username for SSH sessions when none is provided">Default login:</label>
+              <div class="inline-picker" style="flex:1">
+                <input id="set-ssh-default-login" type="text" placeholder="&lt;Ask at login&gt;" data-moba-hint="Specify a default login username for SSH sessions when none is provided" />
+                <button type="button" id="btn-set-win-login" class="mini-btn" data-moba-hint="Use current Windows login username">&#8635;</button>
+              </div>
+            </div>
+            <div class="wiz-checks-row">
+              <label class="checkbox-inline" data-moba-hint="Enable SSH zlib data compression by default for SSH sessions"><input id="set-ssh-compression" type="checkbox" /> Compression</label>
+              <label class="checkbox-inline" data-moba-hint="Send keepalive messages every 60 seconds in a way that does not disrupt the actual terminal session.<br>This can prevent sessions disconnections when they have been idle for a while.<br><br><u>Note 1</u>: this setting will not work in all situations: some firewalls, proxies or SSH servers can ignore keepalives. Checking this setting can actually make things worse.<br><br><u>Note 2</u>: the shell itself can have an idle session detection: edit your shell <b>&quot;TMOUT&quot;</b> environment variable if you need to tweak this setting."><input id="set-ssh-keepalive" type="checkbox" checked /> SSH keepalive</label>
+              <label class="checkbox-inline" data-moba-hint="This setting allows you to display a banner message with some useful information on the activated features of your SSH session"><input id="set-ssh-banner" type="checkbox" checked /> Display SSH banner</label>
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="wiz-subpanel" id="settings-panel-security">
+          <div id="set-master-status" class="sftp-status">Master Password: Not configured (credentials stored as plain JSON).</div>
+          <div style="display:flex;gap:8px;margin-top:6px">
+            <button type="button" id="btn-set-master-pw" class="moba-btn primary" data-moba-hint="Encrypt saved passwords and credentials using a Master Password">&#128274; Configure Master Password</button>
+            <button type="button" id="btn-set-open-creds-sec" class="moba-btn" data-moba-hint="Configure password management:<br>- Define whether to store passwords<br>- Define a master password<br>- Manage stored passwords">&#128273; Open Passwords &amp; Credentials</button>
+          </div>
+        </div>
+
+        <div class="icon-picker-footer" style="gap:10px">
+          <button type="submit" class="moba-btn primary">&#10004; OK</button>
+          <button type="button" id="btn-settings-cancel" class="moba-btn">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MobaXterm Session Presets Picker Modal -->
+  <div id="presets-modal" class="modal-backdrop hidden">
+    <div class="modal icon-picker-modal" style="width:440px">
+      <div class="modal-header icon-picker-header">
+        <div class="modal-title-wrap">
+          <span class="modal-title-icon" style="color:#facc15">&#11088;</span>
+          <h2>Edit my sessions presets</h2>
+        </div>
+        <button type="button" id="btn-presets-close" class="mini-btn">x</button>
+      </div>
+      <div class="modal-body" style="gap:10px">
+        <div class="sftp-status">Choose a session type to customize its default settings when creating new sessions:</div>
+        <div id="presets-list" class="presets-list"></div>
+        <div class="icon-picker-footer">
+          <button type="button" id="btn-presets-ok" class="moba-btn primary">&#10004; Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Master Password Unlock / Configure Modal -->
+  <div id="master-pass-modal" class="modal-backdrop hidden">
+    <div class="modal icon-picker-modal" style="width:430px">
+      <div class="modal-header icon-picker-header">
+        <div class="modal-title-wrap">
+          <span class="modal-title-icon">&#128274;</span>
+          <h2 id="master-pass-title">Master Password</h2>
+        </div>
+        <button id="btn-master-pass-close" class="mini-btn">x</button>
+      </div>
+      <form id="master-pass-form" class="modal-body" style="gap:10px">
+        <div id="master-pass-desc" class="sftp-status">Enter your Master Password to unlock saved credentials.</div>
+        <div id="master-current-row" class="form-row hidden">
+          <label>Current Master Password</label>
+          <input id="master-current-input" type="password" placeholder="Current password" />
+        </div>
+        <div id="master-new-row" class="form-row">
+          <label id="master-new-label">Master Password</label>
+          <input id="master-new-input" type="password" placeholder="Enter password" required />
+        </div>
+        <div id="master-confirm-row" class="form-row hidden">
+          <label>Confirm Master Password</label>
+          <input id="master-confirm-input" type="password" placeholder="Confirm password" />
+        </div>
+        <div id="master-pass-error" class="sftp-status" style="color:#f87171"></div>
+        <div class="icon-picker-footer" style="gap:10px">
+          <button type="button" id="btn-master-remove" class="moba-btn hidden">Remove Master Password</button>
+          <button type="submit" class="moba-btn primary">&#10004; OK</button>
+          <button type="button" id="btn-master-cancel" class="moba-btn">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Ask Save Password Confirmation Modal -->
+  <div id="ask-save-pw-modal" class="modal-backdrop hidden">
+    <div class="modal icon-picker-modal" style="width:420px">
+      <div class="modal-header icon-picker-header">
+        <div class="modal-title-wrap">
+          <span class="modal-title-icon">&#128273;</span>
+          <h2>NovaX</h2>
+        </div>
+        <button id="btn-ask-pw-close" class="mini-btn">x</button>
+      </div>
+      <div class="modal-body" style="gap:12px">
+        <div id="ask-pw-message" style="font-size:12.5px;color:#e4e4e7">
+          Do you want to save the password for this session?
+        </div>
+        <div class="icon-picker-footer" style="gap:10px">
+          <button type="button" id="btn-ask-pw-yes" class="moba-btn primary">&#10004; Yes</button>
+          <button type="button" id="btn-ask-pw-no" class="moba-btn">No</button>
+          <button type="button" id="btn-ask-pw-never" class="moba-btn">Never</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Terminal Colors Selection Modal (Authentic TFormColorsSelector) -->
+  <div id="term-colors-modal" class="modal-backdrop hidden">
+    <div class="modal icon-picker-modal term-colors-dialog">
+      <div class="modal-header icon-picker-header">
+        <div class="modal-title-wrap">
+          <h2>Terminal colors selection</h2>
+        </div>
+        <button type="button" id="btn-tc-close" class="mini-btn">x</button>
+      </div>
+      <div class="modal-body term-colors-body">
+        <div class="tc-top-bar">
+          <label for="tc-scheme-select" class="tc-scheme-label">Colors scheme:</label>
+          <select id="tc-scheme-select" class="tc-scheme-select"></select>
+          <button type="button" id="btn-tc-rename-theme" class="tc-tool-btn" data-moba-hint="Rename the current color theme" disabled>
+            <svg viewBox="0 0 16 16" width="15" height="15">
+              <rect x="1.5" y="7.5" width="11" height="5.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M9.5 2.2l3.8 3.8-4.8 4.8H4.7V7z" fill="currentColor" opacity="0.85"/>
+            </svg>
+          </button>
+          <button type="button" id="btn-tc-del-theme" class="tc-tool-btn" data-moba-hint="Remove the current color theme from the list" disabled>
+            <svg viewBox="0 0 16 16" width="15" height="15">
+              <circle cx="8" cy="8" r="6" fill="currentColor" opacity="0.45"/>
+              <rect x="4.5" y="7.2" width="7" height="1.6" rx="0.6" fill="#141416"/>
+            </svg>
+          </button>
+          <span class="tc-tool-spacer"></span>
+          <button type="button" id="btn-tc-import-theme" class="tc-tool-btn" data-moba-hint="Import a color theme from a file">
+            <svg viewBox="0 0 16 16" width="15" height="15">
+              <path d="M1.2 3.5A1.2 1.2 0 0 1 2.4 2.3h3.5l1.4 1.5h6.3A1.2 1.2 0 0 1 14.8 5v7.5a1.2 1.2 0 0 1-1.2 1.2H2.4a1.2 1.2 0 0 1-1.2-1.2z" fill="#facc15" stroke="#ca8a04" stroke-width="0.8"/>
+              <circle cx="11.3" cy="10.2" r="2.6" fill="#2563eb" stroke="#93c5fd" stroke-width="0.7"/>
+              <circle cx="11.3" cy="10.2" r="0.9" fill="#f8fafc"/>
+            </svg>
+          </button>
+          <button type="button" id="btn-tc-export-theme" class="tc-tool-btn" data-moba-hint="Export the current color theme to a file">
+            <svg viewBox="0 0 16 16" width="15" height="15">
+              <path d="M2 2h9.8L14 4.2V14H2z" fill="#ef4444" stroke="#b91c1c" stroke-width="0.8"/>
+              <rect x="4.2" y="2" width="6.2" height="4.2" fill="#e2e8f0"/>
+              <rect x="3.5" y="8.2" width="9" height="5.3" rx="0.6" fill="#f8fafc"/>
+              <circle cx="8" cy="10.9" r="1.9" fill="#2563eb"/>
+              <circle cx="8" cy="10.9" r="0.7" fill="#f8fafc"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="tc-main-row">
+          <div class="tc-gear-box" aria-hidden="true">
+            <svg viewBox="0 0 64 64" width="52" height="52">
+              <g transform="translate(6,18)" fill="#60a5fa">
+                <path d="M16 4h4l1.1 3.5a11 11 0 0 1 3.1 1.3l3.3-1.7 2.8 2.8-1.7 3.3a11 11 0 0 1 1.3 3.1L33.5 17.5v4l-3.6 1.2a11 11 0 0 1-1.3 3.1l1.7 3.3-2.8 2.8-3.3-1.7a11 11 0 0 1-3.1 1.3L20 35h-4l-1.1-3.5a11 11 0 0 1-3.1-1.3l-3.3 1.7-2.8-2.8 1.7-3.3a11 11 0 0 1-1.3-3.1L2.5 21.5v-4l3.6-1.2a11 11 0 0 1 1.3-3.1L5.7 9.9l2.8-2.8 3.3 1.7a11 11 0 0 1 3.1-1.3z"/>
+                <circle cx="18" cy="19.5" r="5.2" fill="#38383c"/>
+              </g>
+              <g transform="translate(30,5)" fill="#818cf8">
+                <path d="M12.5 2h3l.9 2.6a8.2 8.2 0 0 1 2.2.9l2.5-1.2 2.1 2.1-1.2 2.5a8.2 8.2 0 0 1 .9 2.2L25.5 12v3l-2.6.9a8.2 8.2 0 0 1-.9 2.2l1.2 2.5-2.1 2.1-2.5-1.2a8.2 8.2 0 0 1-2.2.9L15.5 25h-3l-.9-2.6a8.2 8.2 0 0 1-2.2-.9l-2.5 1.2-2.1-2.1 1.2-2.5a8.2 8.2 0 0 1-.9-2.2L2.5 15v-3l2.6-.9a8.2 8.2 0 0 1 .9-2.2L4.8 6.4l2.1-2.1 2.5 1.2a8.2 8.2 0 0 1 2.2-.9z"/>
+                <circle cx="14" cy="13.5" r="3.9" fill="#38383c"/>
+              </g>
+            </svg>
+          </div>
+
+          <div class="tc-right-col">
+            <fieldset class="wiz-fieldset tc-fieldset">
+              <legend>Basic terminal colors</legend>
+              <div class="tc-two-col">
+                <label class="tc-color-trigger" data-moba-hint="Choose the terminal background color">
+                  <input type="color" id="tc-col-bg" class="tc-native-color" />
+                  <span id="tc-swatch-bg" class="tc-swatch"></span>
+                  <span>Background color</span>
+                </label>
+                <label class="tc-color-trigger" data-moba-hint="Choose the terminal text color">
+                  <input type="color" id="tc-col-fg" class="tc-native-color" />
+                  <span id="tc-swatch-fg" class="tc-swatch"></span>
+                  <span>Foreground (standard text)</span>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset class="wiz-fieldset tc-fieldset">
+              <legend>Cursor settings</legend>
+              <div class="tc-two-col">
+                <label class="tc-color-trigger" data-moba-hint="Choose the terminal cursor color">
+                  <input type="color" id="tc-col-cursor" class="tc-native-color" />
+                  <span id="tc-swatch-cursor" class="tc-swatch"></span>
+                  <span>Cursor color</span>
+                </label>
+                <div class="tc-cursor-type-wrap" data-moba-hint="Choose the terminal cursor shape">
+                  <label for="tc-cursor-type">Cursor type:</label>
+                  <select id="tc-cursor-type" class="tc-cursor-select">
+                    <option value="block">Block</option>
+                    <option value="underline">Underline</option>
+                    <option value="line">Line</option>
+                    <option value="blinking_block">Blinking block</option>
+                    <option value="blinking_underline">Blinking underline</option>
+                    <option value="blinking_line">Blinking line</option>
+                  </select>
+                </div>
+              </div>
+            </fieldset>
+
+            <fieldset class="wiz-fieldset tc-fieldset">
+              <legend>Terminal colors</legend>
+              <div id="tc-ansi-strip" class="tc-ansi-strip"></div>
+              <div class="tc-bold-row">
+                <label class="checkbox-inline tc-bold-label" data-moba-hint="Check this setting if you want to show bold text as brighter in the terminal.<br>If you want to display bold text using bold font, uncheck this setting.">
+                  <input type="checkbox" id="tc-bold-bright" checked />
+                  <span>Show bold font as brighter color</span>
+                </label>
+              </div>
+            </fieldset>
+          </div>
+        </div>
+
+        <div class="tc-footer">
+          <button type="button" id="btn-tc-ok" class="moba-btn tc-ok-btn">
+            <span class="tc-ok-circle" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="14" height="14">
+                <circle cx="8" cy="8" r="7" fill="#22c55e"/>
+                <path d="M4.6 8.2l2.2 2.3 4.6-4.8" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span>OK</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Item 4: Custom Right-Click Context Menu for Sessions & Tabs -->
+  <div id="context-menu" class="context-menu hidden"></div>
+  <div id="moba-hint-popup" class="moba-hint-popup hidden"></div>
+
+  <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
+  <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script src="../../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
+  <script src="../../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
+  <script src="./renderer.js"></script>
+</body>
+</html>

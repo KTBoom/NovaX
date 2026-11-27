@@ -1,0 +1,105 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('mobaApi', {
+  app: {
+    exit: () => ipcRenderer.send('app:exit')
+  },
+  sessions: {
+    list: () => ipcRenderer.invoke('sessions:list'),
+    save: (session) => ipcRenderer.invoke('sessions:save', session),
+    saveMany: (sessions) => ipcRenderer.invoke('sessions:saveMany', sessions),
+    delete: (id) => ipcRenderer.invoke('sessions:delete', id),
+    deleteMany: (ids) => ipcRenderer.invoke('sessions:deleteMany', ids),
+    moveToFolder: (sessionId, folderName) => ipcRenderer.invoke('sessions:moveToFolder', { sessionId, folderName }),
+    moveManyToFolder: (sessionIds, folderName) => ipcRenderer.invoke('sessions:moveToFolder', { sessionIds, folderName }),
+    exportFile: (opts) => ipcRenderer.invoke('sessions:exportFile', opts),
+    importFile: (opts) => ipcRenderer.invoke('sessions:importFile', opts),
+    getLast: () => ipcRenderer.invoke('sessions:getLast'),
+    saveLast: (list) => ipcRenderer.invoke('sessions:saveLast', list)
+  },
+  folders: {
+    list: () => ipcRenderer.invoke('folders:list'),
+    icons: () => ipcRenderer.invoke('folders:icons'),
+    save: (payload) => ipcRenderer.invoke('folders:save', payload),
+    create: (name) => ipcRenderer.invoke('folders:create', name),
+    rename: (oldName, newName) => ipcRenderer.invoke('folders:rename', { oldName, newName }),
+    delete: (name, deleteSessions = false) => ipcRenderer.invoke('folders:delete', { name, deleteSessions })
+  },
+  dialog: {
+    pickFile: (options) => ipcRenderer.invoke('dialog:pickFile', options)
+  },
+  customIcons: {
+    list: () => ipcRenderer.invoke('customIcons:list'),
+    addFromDialog: () => ipcRenderer.invoke('customIcons:addFromDialog'),
+    delete: (id) => ipcRenderer.invoke('customIcons:delete', id)
+  },
+  credentials: {
+    status: () => ipcRenderer.invoke('credentials:status'),
+    unlock: (password) => ipcRenderer.invoke('credentials:unlock', password),
+    setMasterPassword: (payload) => ipcRenderer.invoke('credentials:setMasterPassword', payload),
+    removeMasterPassword: (currentPassword) => ipcRenderer.invoke('credentials:removeMasterPassword', currentPassword),
+    list: () => ipcRenderer.invoke('credentials:list'),
+    save: (item) => ipcRenderer.invoke('credentials:save', item),
+    delete: (id) => ipcRenderer.invoke('credentials:delete', id),
+    deleteAll: (kind) => ipcRenderer.invoke('credentials:deleteAll', kind),
+    exportFile: () => ipcRenderer.invoke('credentials:exportFile')
+  },
+  settings: {
+    get: () => ipcRenderer.invoke('settings:get'),
+    save: (next) => ipcRenderer.invoke('settings:save', next)
+  },
+  colors: {
+    importFile: (opts) => ipcRenderer.invoke('colors:importFile', opts),
+    exportFile: (payload) => ipcRenderer.invoke('colors:exportFile', payload)
+  },
+  presets: {
+    get: () => ipcRenderer.invoke('presets:get'),
+    save: (type, preset) => ipcRenderer.invoke('presets:save', { type, preset })
+  },
+  term: {
+    openLocal: (payload) => ipcRenderer.invoke('term:openLocal', payload),
+    openSsh: (payload) => ipcRenderer.invoke('term:openSsh', payload),
+    openTelnet: (payload) => ipcRenderer.invoke('term:openTelnet', payload),
+    write: (tabId, data) => ipcRenderer.send('term:write', { tabId, data }),
+    resize: (tabId, cols, rows) => ipcRenderer.send('term:resize', { tabId, cols, rows }),
+    close: (tabId) => ipcRenderer.send('term:close', { tabId }),
+    onData: (cb) => {
+      const listener = (_e, payload) => cb(payload);
+      ipcRenderer.on('term:data', listener);
+      return () => ipcRenderer.removeListener('term:data', listener);
+    },
+    onStatus: (cb) => {
+      const listener = (_e, payload) => cb(payload);
+      ipcRenderer.on('term:status', listener);
+      return () => ipcRenderer.removeListener('term:status', listener);
+    },
+    onExit: (cb) => {
+      const listener = (_e, payload) => cb(payload);
+      ipcRenderer.on('term:exit', listener);
+      return () => ipcRenderer.removeListener('term:exit', listener);
+    },
+    onCwd: (cb) => {
+      const listener = (_e, payload) => cb(payload);
+      ipcRenderer.on('term:cwd', listener);
+      return () => ipcRenderer.removeListener('term:cwd', listener);
+    }
+  },
+  sftp: {
+    list: (tabId, remotePath) => ipcRenderer.invoke('sftp:list', { tabId, remotePath }),
+    mkdir: (tabId, remotePath) => ipcRenderer.invoke('sftp:mkdir', { tabId, remotePath }),
+    rename: (tabId, oldPath, newPath) => ipcRenderer.invoke('sftp:rename', { tabId, oldPath, newPath }),
+    delete: (tabId, remotePath, isDir) => ipcRenderer.invoke('sftp:delete', { tabId, remotePath, isDir }),
+    upload: (tabId, remoteDir) => ipcRenderer.invoke('sftp:upload', { tabId, remoteDir }),
+    uploadPaths: (tabId, remoteDir, localPaths) =>
+      ipcRenderer.invoke('sftp:uploadPaths', { tabId, remoteDir, localPaths }),
+    download: (tabId, remotePath, fileName) => ipcRenderer.invoke('sftp:download', { tabId, remotePath, fileName }),
+    readFile: (tabId, remotePath) => ipcRenderer.invoke('sftp:readFile', { tabId, remotePath }),
+    writeFile: (tabId, remotePath, content) =>
+      ipcRenderer.invoke('sftp:writeFile', { tabId, remotePath, content }),
+    editExternal: (tabId, remotePath, isNewFile, editorPath) =>
+      ipcRenderer.invoke('sftp:editExternal', { tabId, remotePath, isNewFile, editorPath })
+  },
+  monitor: {
+    poll: (tabId) => ipcRenderer.invoke('monitor:poll', { tabId })
+  }
+});

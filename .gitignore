@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Build & Release outputs
+dist/
+*.exe
+*.zip
+
+# NovaX / MobaXterm config, sessions, themes, and logs
+*.ini
+NovaX.ini
+*.mxtsessions
+*.mxtcolors
+*.log
+
+# Keys, certificates, and environment secrets
+*.pem
+*.ppk
+*.key
+.env
+.env.*
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db

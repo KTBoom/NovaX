@@ -1,0 +1,63 @@
+{
+  "name": "novax",
+  "productName": "NovaX",
+  "version": "0.1.0",
+  "description": "NovaX — Multi-tabbed terminal, SSH, Telnet, and SFTP client",
+  "author": "NovaX",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "icon:gen": "node scripts/generate-icon.js",
+    "build:portable": "node --use-system-ca ./node_modules/electron-builder/cli.js --win portable --x64",
+    "test:smoke": "node scripts/smoke-check.js"
+  },
+  "build": {
+    "appId": "com.novax.terminal",
+    "productName": "NovaX",
+    "electronDist": "node_modules/electron/dist",
+    "npmRebuild": false,
+    "asar": true,
+    "files": [
+      "src/**/*",
+      "!node_modules/node-pty/prebuilds/darwin-*",
+      "!node_modules/node-pty/prebuilds/darwin-*/**/*",
+      "!node_modules/node-pty/prebuilds/linux-*",
+      "!node_modules/node-pty/prebuilds/linux-*/**/*",
+      "!node_modules/node-pty/prebuilds/win32-arm64",
+      "!node_modules/node-pty/prebuilds/win32-arm64/**/*",
+      "!node_modules/node-pty/third_party/conpty/**/win10-arm64",
+      "!node_modules/node-pty/third_party/conpty/**/win10-arm64/**/*"
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/**/*",
+      "node_modules/ssh2/util/**/*"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "NovaX_Portable_${version}.${ext}"
+    }
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/addon-search": "^0.15.0",
+    "@xterm/addon-web-links": "^0.11.0",
+    "@xterm/xterm": "^5.5.0",
+    "node-pty": "^1.0.0",
+    "ssh2": "^1.16.0",
+    "ssh2-sftp-client": "^11.0.0"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.18.0"
+  }
+}

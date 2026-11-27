@@ -1,0 +1,4377 @@
+const { Terminal } = window;
+const { FitAddon } = window.FitAddon;
+const { SearchAddon } = window.SearchAddon;
+const { WebLinksAddon } = window.WebLinksAddon;
+
+const HOME_TAB_ID = 'home';
+
+const PROTOCOL_DEFAULTS = {
+  ssh: { legend: 'Basic SSH settings', port: 22, mode: 'ssh' },
+  telnet: { legend: 'Basic Telnet settings', port: 23, mode: 'ssh' },
+  sftp: { legend: 'Basic SFTP settings', port: 22, mode: 'ssh' },
+  local: { legend: 'Basic Shell settings', port: 0, mode: 'local' }
+};
+
+const state = {
+  sessions: [],
+  folders: [],
+  folderIcons: {},
+  customIcons: [],
+  credentials: [],
+  credStatus: { hasMasterPassword: false, unlocked: true },
+  presets: {},
+  editingPresetMode: false,
+  settings: {
+    defaultShell: 'powershell.exe',
+    fontFamily: 'Consolas',
+    fontSize: 14,
+    colorScheme: 'dark',
+    scrollback: 5000,
+    cursorBlink: true,
+    followFolder: true
+  },
+  credActiveKind: 'credential',
+  credShowPasswords: false,
+  selectedCredId: null,
+  editingJumpHosts: [],
+  tabs: [],
+  homeTabOpen: true,
+  activeTabId: HOME_TAB_ID,
+  selectedSessionId: null,
+  selectedSessionIds: new Set(),
+  copiedSessionSettings: null,
+  copiedSessionName: null,
+  splitMode: 'single', // 'single' | 'v2' | 'h2' | 'quad'
+  multiExec: false,
+  sftpPath: '.',
+  sftpEntries: [],
+  sftpMode: 'local',
+  followTerminalFolder: true,
+  editorFilePath: null,
+  cpuHistory: [10, 14, 12, 18, 15, 11, 13, 16, 12, 14, 15, 12],
+  tabCounter: 1,
+  collapsedFolders: new Set()
+};
+
+const els = {
+  sidebar: document.getElementById('sidebar'),
+  quickConnectPane: document.getElementById('quick-connect-pane'),
+  sidebarResizer: document.getElementById('sidebar-resizer'),
+  sessionFilter: document.getElementById('session-filter'),
+  homeSessionSearch: document.getElementById('home-session-search'),
+  sessionTree: document.getElementById('session-tree'),
+  welcomeView: document.getElementById('welcome-view'),
+  welcomeSessionList: document.getElementById('welcome-session-list'),
+  terminalStage: document.getElementById('terminal-stage'),
+  panes: [
+    { root: document.getElementById('pane-1'), title: document.getElementById('pane-title-1'), body: document.getElementById('pane-body-1') },
+    { root: document.getElementById('pane-2'), title: document.getElementById('pane-title-2'), body: document.getElementById('pane-body-2') },
+    { root: document.getElementById('pane-3'), title: document.getElementById('pane-title-3'), body: document.getElementById('pane-body-3') },
+    { root: document.getElementById('pane-4'), title: document.getElementById('pane-title-4'), body: document.getElementById('pane-body-4') }
+  ],
+  splitPopover: document.getElementById('split-popover'),
+  splitBtnLabel: document.getElementById('split-btn-label'),
+  tabList: document.getElementById('tab-list'),
+  findBar: document.getElementById('find-bar'),
+  findInput: document.getElementById('find-input'),
+  statusDot: document.getElementById('status-dot'),
+  statusText: document.getElementById('status-text'),
+  statusSize: document.getElementById('status-size'),
+  statusMultiExec: document.getElementById('status-multiexec'),
+  // SFTP elements
+  sftpEmpty: document.getElementById('sftp-empty'),
+  sftpBrowser: document.getElementById('sftp-browser'),
+  sftpPathInput: document.getElementById('sftp-path-input'),
+  sftpFilterInput: document.getElementById('sftp-filter-input'),
+  sftpModeBadge: document.getElementById('sftp-mode-badge'),
+  sftpStatus: document.getElementById('sftp-status'),
+  sftpList: document.getElementById('sftp-list'),
+  sftpDropzone: document.getElementById('sftp-dropzone'),
+  sftpDropOverlay: document.getElementById('sftp-drop-overlay'),
+  chkSftpFollow: document.getElementById('chk-sftp-follow'),
+  // Session Wizard Modal elements
+  modal: document.getElementById('session-modal'),
+  sessionForm: document.getElementById('session-form'),
+  wizBasicLegend: document.getElementById('wiz-basic-legend'),
+  fieldId: document.getElementById('field-id'),
+  fieldType: document.getElementById('field-type'),
+  fieldName: document.getElementById('field-name'),
+  fieldFolder: document.getElementById('field-folder'),
+  fieldIcon: document.getElementById('field-icon'),
+  sessionIconPreview: document.getElementById('session-icon-preview'),
+  iconPickerModal: document.getElementById('icon-picker-modal'),
+  builtinIconGrid: document.getElementById('builtin-icon-grid'),
+  customIconGrid: document.getElementById('custom-icon-grid'),
+  fieldHost: document.getElementById('field-host'),
+  fieldPort: document.getElementById('field-port'),
+  fieldUsername: document.getElementById('field-username'),
+  fieldCredential: document.getElementById('field-credential'),
+  fieldPassword: document.getElementById('field-password'),
+  // Credentials Modal elements
+  credentialsModal: document.getElementById('credentials-modal'),
+  credTbody: document.getElementById('cred-tbody'),
+  credInlineForm: document.getElementById('cred-inline-form'),
+  credEditId: document.getElementById('cred-edit-id'),
+  credEditName: document.getElementById('cred-edit-name'),
+  credEditUser: document.getElementById('cred-edit-user'),
+  credEditPass: document.getElementById('cred-edit-pass'),
+  btnCredShow: document.getElementById('btn-cred-show'),
+  fieldKeypath: document.getElementById('field-keypath'),
+  fieldBrowserType: document.getElementById('field-browser-type'),
+  fieldStartupCmd: document.getElementById('field-startup-cmd'),
+  chkSpecifyUser: document.getElementById('chk-specify-user'),
+  chkCompression: document.getElementById('chk-compression'),
+  chkFollowFolder: document.getElementById('chk-follow-folder'),
+  chkSshKeepalive: document.getElementById('chk-ssh-keepalive'),
+  fieldProxyType: document.getElementById('field-proxy-type'),
+  fieldProxyHost: document.getElementById('field-proxy-host'),
+  fieldProxyLogin: document.getElementById('field-proxy-login'),
+  fieldProxyPort: document.getElementById('field-proxy-port'),
+  fieldProxyPass: document.getElementById('field-proxy-pass'),
+  jumphostModal: document.getElementById('jumphost-modal'),
+  jumphostList: document.getElementById('jumphost-list'),
+  jumphostCountBadge: document.getElementById('jumphost-count-badge'),
+  fieldShell: document.getElementById('field-shell'),
+  fieldCwd: document.getElementById('field-cwd'),
+  fieldFont: document.getElementById('field-font'),
+  fieldFontsize: document.getElementById('field-fontsize'),
+  fieldScheme: document.getElementById('field-scheme'),
+  fieldScrollback: document.getElementById('field-scrollback'),
+  fieldCursorBlink: document.getElementById('field-cursor-blink'),
+  fieldComments: document.getElementById('field-comments'),
+  fieldLockTitle: document.getElementById('field-lock-title'),
+  fieldUseTabColor: document.getElementById('field-use-tab-color'),
+  fieldTabColor: document.getElementById('field-tab-color'),
+  settingsModal: document.getElementById('settings-modal'),
+  masterPassModal: document.getElementById('master-pass-modal'),
+  fieldSave: document.getElementById('field-save'),
+  groupSsh: document.getElementById('group-ssh'),
+  groupLocal: document.getElementById('group-local'),
+  // Editor Modal elements
+  editorModal: document.getElementById('editor-modal'),
+  editorFilepath: document.getElementById('editor-filepath'),
+  editorStatus: document.getElementById('editor-status'),
+  editorTextarea: document.getElementById('editor-textarea'),
+  // Context Menu & Input Modal
+  contextMenu: document.getElementById('context-menu'),
+  inputModal: document.getElementById('input-modal'),
+  inputModalTitle: document.getElementById('input-modal-title'),
+  inputModalLabel: document.getElementById('input-modal-label'),
+  inputModalField: document.getElementById('input-modal-field'),
+  inputModalForm: document.getElementById('input-modal-form'),
+  // Remote Monitoring Bar elements
+  monBar: document.getElementById('remote-monitor-bar'),
+  monScrollTrack: document.getElementById('mon-scroll-track'),
+  monCellHost: document.getElementById('mon-cell-host'),
+  monDistroIco: document.getElementById('mon-distro-ico'),
+  monSource: document.getElementById('mon-source'),
+  monCellCpu: document.getElementById('mon-cell-cpu'),
+  monCpuVal: document.getElementById('mon-cpu-val'),
+  monCpuSpark: document.getElementById('mon-cpu-spark'),
+  monCellRam: document.getElementById('mon-cell-ram'),
+  monRamBar: document.getElementById('mon-ram-bar'),
+  monRamDetail: document.getElementById('mon-ram-detail'),
+  monCellNetUp: document.getElementById('mon-cell-net-up'),
+  monNetUpVal: document.getElementById('mon-net-up-val'),
+  monCellNetDown: document.getElementById('mon-cell-net-down'),
+  monNetDownVal: document.getElementById('mon-net-down-val'),
+  monCellUptime: document.getElementById('mon-cell-uptime'),
+  monUptimeVal: document.getElementById('mon-uptime-val'),
+  monCellUsers: document.getElementById('mon-cell-users'),
+  monUsersVal: document.getElementById('mon-users-val'),
+  monCellProcs: document.getElementById('mon-cell-procs'),
+  monProcsVal: document.getElementById('mon-procs-val'),
+  monCellFd: document.getElementById('mon-cell-fd'),
+  monFdVal: document.getElementById('mon-fd-val'),
+  monDisksContainer: document.getElementById('mon-disks-container')
+};
+
+const FOLDER_PALETTES = {
+  folder: { label: 'Classic Yellow Folder', back: '#ca8a04', front: '#facc15', stroke: '#a16207', sheet: '#fef9c3' },
+  'folder-blue': { label: 'Blue Folder', back: '#1d4ed8', front: '#60a5fa', stroke: '#1e40af', sheet: '#dbeafe' },
+  'folder-green': { label: 'Green Folder', back: '#15803d', front: '#4ade80', stroke: '#166534', sheet: '#dcfce7' },
+  'folder-red': { label: 'Red Folder', back: '#b91c1c', front: '#f87171', stroke: '#991b1b', sheet: '#fee2e2' },
+  'folder-purple': { label: 'Purple Folder', back: '#6d28d9', front: '#a78bfa', stroke: '#5b21b6', sheet: '#ede9fe' }
+};
+
+function buildFolderSvgHtml(paletteKey = 'folder', isOpen = true) {
+  const p = FOLDER_PALETTES[paletteKey] || FOLDER_PALETTES.folder;
+  if (isOpen) {
+    return `<svg viewBox="0 0 24 20" width="19" height="16">
+      <path d="M1.5 3.5A1.5 1.5 0 0 1 3 2h5.4l2.1 2.2H21A1.5 1.5 0 0 1 22.5 5.7v11.3a1.5 1.5 0 0 1-1.5 1.5H3a1.5 1.5 0 0 1-1.5-1.5V3.5z" fill="${p.back}" stroke="${p.stroke}" stroke-width="0.9"/>
+      <rect x="3.4" y="4.9" width="17.2" height="3.8" rx="0.7" fill="${p.sheet}"/>
+      <path d="M1.1 8.1A1.2 1.2 0 0 1 2.3 6.9h19.4a1.2 1.2 0 0 1 1.16 1.5l-1.35 8.9a1.4 1.4 0 0 1-1.4 1.2H2.5a1.4 1.4 0 0 1-1.4-1.2L1.1 8.1z" fill="${p.front}" stroke="${p.back}" stroke-width="0.85"/>
+      <line x1="2.5" y1="7.8" x2="21.3" y2="7.8" stroke="#ffffff" stroke-opacity="0.45" stroke-width="0.9"/>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 24 20" width="19" height="16">
+    <path d="M1.5 3.5A1.5 1.5 0 0 1 3 2h5.4l2.1 2.2H21A1.5 1.5 0 0 1 22.5 5.7v11.3a1.5 1.5 0 0 1-1.5 1.5H3a1.5 1.5 0 0 1-1.5-1.5V3.5z" fill="${p.back}" stroke="${p.stroke}" stroke-width="0.9"/>
+    <rect x="1.5" y="6.2" width="21" height="12.3" rx="1.4" fill="${p.front}" stroke="${p.back}" stroke-width="0.85"/>
+    <line x1="2.8" y1="7.1" x2="21.2" y2="7.1" stroke="#ffffff" stroke-opacity="0.4" stroke-width="0.9"/>
+  </svg>`;
+}
+
+const BUILTIN_ICONS = [
+  { id: 'folder', label: 'Yellow Folder', html: buildFolderSvgHtml('folder', true) },
+  { id: 'folder-blue', label: 'Blue Folder', html: buildFolderSvgHtml('folder-blue', true) },
+  { id: 'folder-green', label: 'Green Folder', html: buildFolderSvgHtml('folder-green', true) },
+  { id: 'folder-red', label: 'Red Folder', html: buildFolderSvgHtml('folder-red', true) },
+  { id: 'folder-purple', label: 'Purple Folder', html: buildFolderSvgHtml('folder-purple', true) },
+  { id: 'folder-linux', label: 'Linux Folder', html: '<svg viewBox="0 0 24 24" width="15" height="15"><path d="M2 6a2 2 0 0 1 2-2h4l2 2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6z" fill="#60a5fa" stroke="#3b82f6" stroke-width="1"/><ellipse cx="15" cy="14" rx="4.2" ry="5" fill="#18181b"/><ellipse cx="15" cy="15" rx="2.4" ry="3.2" fill="#fafafa"/><polygon points="13.8,11.8 16.2,11.8 15,13.4" fill="#f59e0b"/></svg>' },
+  { id: 'key', label: 'SSH Key', html: '<span class="key-badge">&#128273;</span>' },
+  { id: 'terminal', label: 'Terminal', html: '<span class="key-badge local">&gt;_</span>' },
+  { id: 'database', label: 'Database', html: '<svg viewBox="0 0 24 24" width="15" height="15"><ellipse cx="12" cy="5" rx="8" ry="3" fill="#38bdf8"/><path d="M4 5v5c0 1.7 3.6 3 8 3s8-1.3 8-3V5" fill="#0284c7"/><path d="M4 10v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5" fill="#0369a1"/><path d="M4 15v4c0 1.7 3.6 3 8 3s8-1.3 8-3v-4" fill="#075985"/></svg>' },
+  { id: 'engine', label: 'Engine / Gear', html: '<svg viewBox="0 0 24 24" width="15" height="15"><circle cx="10" cy="14" r="5" fill="#f97316" stroke="#fed7aa" stroke-width="1.5"/><circle cx="10" cy="14" r="2" fill="#18181b"/><circle cx="17" cy="7" r="3.5" fill="#eab308"/></svg>' },
+  { id: 'web', label: 'Web Globe', html: '<svg viewBox="0 0 24 24" width="15" height="15"><circle cx="12" cy="12" r="9" fill="#16a34a" stroke="#4ade80" stroke-width="1.5"/><ellipse cx="12" cy="12" rx="4" ry="9" fill="none" stroke="#bbf7d0" stroke-width="1.2"/><path d="M3 12h18" stroke="#bbf7d0" stroke-width="1.2"/></svg>' },
+  { id: 'server', label: 'Server Rack', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="4" y="3" width="16" height="5" rx="1" fill="#64748b"/><rect x="4" y="10" width="16" height="5" rx="1" fill="#475569"/><rect x="4" y="17" width="16" height="5" rx="1" fill="#334155"/><circle cx="7" cy="5.5" r="1" fill="#22c55e"/><circle cx="7" cy="12.5" r="1" fill="#22c55e"/><circle cx="7" cy="19.5" r="1" fill="#38bdf8"/></svg>' },
+  { id: 'monitor', label: 'Monitor', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="2" y="3" width="20" height="14" rx="2" fill="#0284c7" stroke="#93c5fd" stroke-width="1.5"/><path d="M8 21h8M12 17v4" stroke="#94a3b8" stroke-width="2"/></svg>' },
+  { id: 'linux', label: 'Linux Tux', html: '<svg viewBox="0 0 24 24" width="15" height="15"><ellipse cx="12" cy="13" rx="7" ry="8" fill="#18181b" stroke="#e4e4e7" stroke-width="1.2"/><ellipse cx="12" cy="14" rx="4" ry="5.5" fill="#fafafa"/><polygon points="10,9 14,9 12,11.5" fill="#f59e0b"/></svg>' },
+  { id: 'ubuntu', label: 'Ubuntu', html: '<svg viewBox="0 0 24 24" width="15" height="15"><circle cx="12" cy="12" r="9" fill="#ea580c"/><circle cx="12" cy="12" r="4" fill="none" stroke="#fff" stroke-width="2"/><circle cx="12" cy="5.5" r="1.5" fill="#fff"/><circle cx="6.5" cy="15.5" r="1.5" fill="#fff"/><circle cx="17.5" cy="15.5" r="1.5" fill="#fff"/></svg>' },
+  { id: 'debian', label: 'Debian', html: '<svg viewBox="0 0 24 24" width="15" height="15"><circle cx="12" cy="12" r="9" fill="#be123c"/><path d="M12 7a5 5 0 1 1-4 8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>' },
+  { id: 'redhat', label: 'RedHat', html: '<svg viewBox="0 0 24 24" width="15" height="15"><ellipse cx="12" cy="15" rx="9" ry="3.5" fill="#dc2626"/><path d="M7 14c1-5 9-5 10 0" fill="#ef4444"/></svg>' },
+  { id: 'windows', label: 'Windows', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="3" y="3" width="8.5" height="8.5" fill="#38bdf8"/><rect x="12.5" y="3" width="8.5" height="8.5" fill="#38bdf8"/><rect x="3" y="12.5" width="8.5" height="8.5" fill="#38bdf8"/><rect x="12.5" y="12.5" width="8.5" height="8.5" fill="#38bdf8"/></svg>' },
+  { id: 'powershell', label: 'PowerShell', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="2" y="4" width="20" height="16" rx="2" fill="#0f4c81"/><text x="5" y="16" fill="#fff" font-size="11" font-weight="bold" font-family="Consolas">&gt;_</text></svg>' },
+  { id: 'cmd', label: 'CMD C:\\', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="2" y="4" width="20" height="16" rx="2" fill="#18181b" stroke="#52525b"/><text x="4" y="15" fill="#4ade80" font-size="9" font-weight="bold" font-family="Consolas">C:\\</text></svg>' },
+  { id: 'docker', label: 'Docker / Container', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="3" y="12" width="18" height="6" rx="2" fill="#0284c7"/><rect x="6" y="7" width="4" height="4" fill="#38bdf8"/><rect x="11" y="7" width="4" height="4" fill="#38bdf8"/><rect x="11" y="2" width="4" height="4" fill="#7dd3fc"/></svg>' },
+  { id: 'cloud', label: 'Cloud', html: '<svg viewBox="0 0 24 24" width="15" height="15"><path d="M6 18h12a4 4 0 0 0 .5-7.9A5.5 5.5 0 0 0 8 9a4.5 4.5 0 0 0-2 9z" fill="#38bdf8"/></svg>' },
+  { id: 'firewall', label: 'Firewall', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="3" y="5" width="18" height="14" rx="1" fill="#b91c1c"/><path d="M3 10h18M3 14h18M9 5v5M15 10v4M9 14v5" stroke="#fca5a5" stroke-width="1.2"/></svg>' },
+  { id: 'shield', label: 'Security Shield', html: '<svg viewBox="0 0 24 24" width="15" height="15"><path d="M12 2l8 4v6c0 5-3.4 9-8 10-4.6-1-8-5-8-10V6l8-4z" fill="#16a34a" stroke="#86efac" stroke-width="1.2"/></svg>' },
+  { id: 'lock', label: 'Locked', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="5" y="10" width="14" height="11" rx="2" fill="#eab308"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="#fde047" stroke-width="2"/></svg>' },
+  { id: 'star', label: 'Star / Favorite', html: '<svg viewBox="0 0 24 24" width="15" height="15"><polygon points="12,2 15,9 22,9 16.5,14 18.5,21 12,17 5.5,21 7.5,14 2,9 9,9" fill="#facc15"/></svg>' },
+  { id: 'network', label: 'Network Hub', html: '<svg viewBox="0 0 24 24" width="15" height="15"><circle cx="12" cy="12" r="3" fill="#22c55e"/><circle cx="5" cy="6" r="2.2" fill="#38bdf8"/><circle cx="19" cy="6" r="2.2" fill="#38bdf8"/><circle cx="5" cy="18" r="2.2" fill="#38bdf8"/><circle cx="19" cy="18" r="2.2" fill="#38bdf8"/><path d="M7 7l3 3M17 7l-3 3M7 17l3-3M17 17l-3-3" stroke="#94a3b8" stroke-width="1.5"/></svg>' },
+  { id: 'warning', label: 'Alert', html: '<svg viewBox="0 0 24 24" width="15" height="15"><polygon points="12,3 22,20 2,20" fill="#eab308"/><text x="12" y="18" text-anchor="middle" fill="#111" font-size="12" font-weight="bold">!</text></svg>' },
+  { id: 'cube', label: '3D Cube', html: '<svg viewBox="0 0 24 24" width="15" height="15"><polygon points="12,2 21,7 12,12 3,7" fill="#4ade80"/><polygon points="3,7 12,12 12,22 3,17" fill="#22c55e"/><polygon points="21,7 12,12 12,22 21,17" fill="#15803d"/></svg>' },
+  { id: 'git', label: 'Git', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="4" y="4" width="16" height="16" rx="3" transform="rotate(45 12 12)" fill="#f97316"/><circle cx="12" cy="9" r="1.8" fill="#fff"/><circle cx="12" cy="15" r="1.8" fill="#fff"/><path d="M12 9v6" stroke="#fff" stroke-width="1.8"/></svg>' },
+  { id: 'zabbix', label: 'Zabbix', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="3" y="3" width="18" height="18" rx="2" fill="#dc2626"/><text x="12" y="17" text-anchor="middle" fill="#fff" font-size="14" font-weight="bold">Z</text></svg>' }
+];
+
+function renderSessionIconHtml(sessionOrIcon, fallbackType = 'ssh') {
+  const iconVal = typeof sessionOrIcon === 'string'
+    ? sessionOrIcon
+    : (sessionOrIcon?.icon || '');
+
+  if (iconVal && iconVal.startsWith('data:image/')) {
+    return `<span class="session-icon-slot"><img class="session-custom-img" src="${iconVal}" alt="" /></span>`;
+  }
+  const found = BUILTIN_ICONS.find((i) => i.id === iconVal);
+  if (found) {
+    return `<span class="session-icon-slot" title="${found.label}">${found.html}</span>`;
+  }
+  const type = typeof sessionOrIcon === 'object' ? sessionOrIcon?.type : fallbackType;
+  const def = type === 'local' ? BUILTIN_ICONS.find((i) => i.id === 'terminal') : BUILTIN_ICONS.find((i) => i.id === 'key');
+  return `<span class="session-icon-slot">${(def || BUILTIN_ICONS[0]).html}</span>`;
+}
+
+function renderFolderIconHtml(folderNameOrIcon, isLookupName = true, isCollapsed = false) {
+  const iconVal = isLookupName
+    ? (state.folderIcons?.[folderNameOrIcon] || 'folder')
+    : (folderNameOrIcon || 'folder');
+  const isOpen = !isCollapsed;
+
+  if (!iconVal || FOLDER_PALETTES[iconVal]) {
+    const key = FOLDER_PALETTES[iconVal] ? iconVal : 'folder';
+    return `<span class="folder-composite-slot" title="${FOLDER_PALETTES[key].label}">${buildFolderSvgHtml(key, isOpen)}</span>`;
+  }
+
+  if (iconVal === 'folder-linux') {
+    const tuxBadge = BUILTIN_ICONS.find((i) => i.id === 'linux')?.html || '';
+    return `<span class="folder-composite-slot" title="Linux Folder">${buildFolderSvgHtml('folder-blue', isOpen)}<span class="folder-badge-overlay">${tuxBadge}</span></span>`;
+  }
+
+  if (iconVal.startsWith('data:image/')) {
+    return `<span class="folder-composite-slot">${buildFolderSvgHtml('folder-blue', isOpen)}<span class="folder-badge-overlay"><img src="${iconVal}" alt="" /></span></span>`;
+  }
+
+  const found = BUILTIN_ICONS.find((i) => i.id === iconVal);
+  if (found) {
+    return `<span class="folder-composite-slot" title="Folder (${found.label})">${buildFolderSvgHtml('folder-blue', isOpen)}<span class="folder-badge-overlay">${found.html}</span></span>`;
+  }
+
+  return `<span class="folder-composite-slot">${buildFolderSvgHtml('folder', isOpen)}</span>`;
+}
+
+function getTab(tabId) {
+  return state.tabs.find((t) => t.id === tabId) || null;
+}
+
+function updateStatusBar() {
+  const active = getTab(state.activeTabId);
+  els.statusMultiExec.classList.toggle('hidden', !state.multiExec);
+  if (!active) {
+    els.statusDot.className = 'status-dot idle';
+    els.statusText.textContent = 'Ready';
+    els.statusSize.textContent = 'Ready';
+    return;
+  }
+  els.statusDot.className = `status-dot ${active.status || 'connected'}`;
+  els.statusText.textContent = `${active.title} — ${active.statusLabel || 'Connected'}`;
+  els.statusSize.textContent = `${active.term.cols} x ${active.term.rows}`;
+}
+
+function fitAllVisible() {
+  for (const tab of state.tabs) {
+    if (!tab.hostEl.classList.contains('hidden')) {
+      try {
+        tab.fitAddon.fit();
+        window.mobaApi.term.resize(tab.id, tab.term.cols, tab.term.rows);
+      } catch {}
+    }
+  }
+  updateStatusBar();
+}
+
+// Item 4: Custom Context Menu helper
+function showContextMenu(x, y, items) {
+  els.contextMenu.innerHTML = '';
+  const hasAnyIcon = items.some((it) => !it.sep && it.icon);
+  for (const item of items) {
+    if (item.sep) {
+      const sep = document.createElement('div');
+      sep.className = 'ctx-sep';
+      els.contextMenu.appendChild(sep);
+      continue;
+    }
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ctx-item';
+    if (item.disabled) btn.disabled = true;
+    if (item.icon || hasAnyIcon) {
+      const ico = document.createElement('span');
+      ico.className = 'ctx-ico';
+      if (item.icon) ico.innerHTML = item.icon;
+      btn.appendChild(ico);
+    }
+    const lbl = document.createElement('span');
+    lbl.textContent = item.label;
+    btn.appendChild(lbl);
+    btn.addEventListener('click', () => {
+      hideContextMenu();
+      item.onClick();
+    });
+    els.contextMenu.appendChild(btn);
+  }
+  els.contextMenu.classList.remove('hidden');
+  const w = els.contextMenu.offsetWidth || 230;
+  const h = els.contextMenu.offsetHeight || 280;
+  const maxX = Math.max(8, window.innerWidth - w - 8);
+  const maxY = Math.max(8, window.innerHeight - h - 8);
+  els.contextMenu.style.left = `${Math.min(x, maxX)}px`;
+  els.contextMenu.style.top = `${Math.min(y, maxY)}px`;
+}
+
+function hideContextMenu() {
+  els.contextMenu.classList.add('hidden');
+}
+
+function askInputModal({ title = 'Input', label = 'Value', defaultValue = '', placeholder = '' }) {
+  return new Promise((resolve) => {
+    els.inputModalTitle.textContent = title;
+    els.inputModalLabel.textContent = label;
+    els.inputModalField.value = defaultValue;
+    els.inputModalField.placeholder = placeholder;
+    els.inputModal.classList.remove('hidden');
+    els.inputModalField.focus();
+    els.inputModalField.select();
+
+    const cleanup = () => {
+      els.inputModal.classList.add('hidden');
+      els.inputModalForm.removeEventListener('submit', onSubmit);
+      document.getElementById('btn-input-close').removeEventListener('click', onCancel);
+      document.getElementById('btn-input-cancel').removeEventListener('click', onCancel);
+    };
+    const onSubmit = (e) => {
+      e.preventDefault();
+      const val = els.inputModalField.value.trim();
+      cleanup();
+      resolve(val || null);
+    };
+    const onCancel = () => {
+      cleanup();
+      resolve(null);
+    };
+
+    els.inputModalForm.addEventListener('submit', onSubmit);
+    document.getElementById('btn-input-close').addEventListener('click', onCancel);
+    document.getElementById('btn-input-cancel').addEventListener('click', onCancel);
+  });
+}
+
+const CLOSE_OTHER_TABS_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none"><path d="M1.8 5.5c0-.83.67-1.5 1.5-1.5h4.9c.83 0 1.5.67 1.5 1.5v6H3.3c-.83 0-1.5-.67-1.5-1.5v-4.5Z" stroke="#94a3b8" stroke-width="1.3"/><path d="M5.8 2.5h5.4c.83 0 1.5.67 1.5 1.5v3.2" stroke="#fb923c" stroke-width="1.3" stroke-linecap="round"/><path d="M10.6 9.6l3.8 3.8M14.4 9.6l-3.8 3.8" stroke="#f87171" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+function renderTabs() {
+  els.tabList.innerHTML = '';
+  if (state.tabs.length === 0) {
+    state.homeTabOpen = true;
+  }
+
+  let tabNumber = 1;
+  if (state.homeTabOpen) {
+    const canCloseHome = state.tabs.length > 0;
+    const homeEl = document.createElement('div');
+    homeEl.className = `tab ${state.activeTabId === HOME_TAB_ID ? 'active' : ''}`;
+    homeEl.innerHTML = `
+      <span class="tab-icon" style="color:#ef4444">&#127968;</span>
+      <span class="tab-title">${tabNumber++}. Home</span>
+      ${canCloseHome ? '<button class="tab-close" title="Close Tab">x</button>' : ''}
+    `;
+    homeEl.addEventListener('click', (e) => {
+      if (e.target.classList.contains('tab-close')) {
+        closeTab(HOME_TAB_ID);
+      } else {
+        activateTab(HOME_TAB_ID);
+      }
+    });
+    if (canCloseHome) {
+      homeEl.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        showContextMenu(e.clientX, e.clientY, [
+          {
+            icon: CLOSE_OTHER_TABS_ICON,
+            label: 'Close other tabs',
+            onClick: () => {
+              for (const other of [...state.tabs]) {
+                closeTab(other.id);
+              }
+            }
+          },
+          {
+            icon: '<span style="color:#f87171">&#128465;</span>',
+            label: 'Close this tab',
+            onClick: () => closeTab(HOME_TAB_ID)
+          }
+        ]);
+      });
+    }
+    els.tabList.appendChild(homeEl);
+  }
+
+  state.tabs.forEach((tab) => {
+    const el = document.createElement('div');
+    el.className = `tab ${tab.id === state.activeTabId ? 'active' : ''}`;
+    if (tab.sessionConfig?.useTabColor && tab.sessionConfig?.tabColor) {
+      el.style.borderTop = `2px solid ${tab.sessionConfig.tabColor}`;
+    }
+    const iconHtml = renderSessionIconHtml(tab.sessionConfig || { type: tab.type }, tab.type);
+    el.innerHTML = `
+      ${iconHtml}
+      <span class="tab-title"></span>
+      <button class="tab-close" title="Close Tab">x</button>
+    `;
+    el.querySelector('.tab-title').textContent = `${tabNumber++}. ${tab.title}`;
+    el.addEventListener('click', (e) => {
+      if (e.target.classList.contains('tab-close')) {
+        closeTab(tab.id);
+      } else {
+        activateTab(tab.id);
+      }
+    });
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      showContextMenu(e.clientX, e.clientY, [
+        {
+          icon: '<span style="color:#4ade80">&#8635;</span>',
+          label: 'Reconnect session',
+          onClick: () => tab.reconnect?.()
+        },
+        {
+          icon: '<span style="color:#60a5fa">&#128203;</span>',
+          label: 'Duplicate tab',
+          onClick: () => createTerminalTab(tab.sessionConfig || { type: tab.type, name: tab.title })
+        },
+        {
+          icon: '<span style="color:#93c5fd">&#9998;</span>',
+          label: 'Rename tab...',
+          onClick: async () => {
+            const next = await askInputModal({
+              title: 'Rename tab',
+              label: 'New tab title:',
+              defaultValue: tab.title
+            });
+            if (next) {
+              tab.title = next;
+              if (tab.sessionConfig) tab.sessionConfig.lockTitle = true;
+              activateTab(state.activeTabId);
+            }
+          }
+        },
+        { sep: true },
+        {
+          icon: CLOSE_OTHER_TABS_ICON,
+          label: 'Close other tabs',
+          onClick: () => {
+            state.homeTabOpen = false;
+            for (const other of [...state.tabs]) {
+              if (other.id !== tab.id) closeTab(other.id);
+            }
+            activateTab(tab.id);
+          }
+        },
+        {
+          icon: '<span style="color:#f87171">&#128465;</span>',
+          label: 'Close this tab',
+          onClick: () => closeTab(tab.id)
+        }
+      ]);
+    });
+    els.tabList.appendChild(el);
+  });
+}
+
+// Item 3 (1): 4-Way Split Mode Layout Engine
+function setSplitMode(mode) {
+  state.splitMode = mode;
+  els.splitPopover.classList.add('hidden');
+  document.querySelectorAll('.split-opt').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.splitMode === mode);
+  });
+  document.getElementById('btn-toggle-split').classList.toggle('active', mode !== 'single');
+  const labelMap = { single: 'Split', v2: '2-Vert', h2: '2-Horiz', quad: '4-Grid' };
+  els.splitBtnLabel.textContent = labelMap[mode] || 'Split';
+
+  const neededTabs = mode === 'quad' ? 4 : mode === 'single' ? 1 : 2;
+  while (state.tabs.length < neededTabs) {
+    const sh = state.settings?.defaultShell || 'powershell.exe';
+    const label = sh === 'cmd.exe' ? 'CMD' : sh === 'pwsh.exe' ? 'PWSH' : 'PowerShell';
+    createTerminalTab({ type: 'local', name: `${label} #${state.tabs.length + 1}`, shell: sh }, true);
+  }
+  activateTab(state.activeTabId === HOME_TAB_ID && state.tabs[0] ? state.tabs[0].id : state.activeTabId);
+}
+
+function shouldShowSftpTab(tab) {
+  if (!tab) return false;
+  if (tab.protocol === 'telnet' || tab.type === 'local') return false;
+  if (tab.protocol === 'ssh' && state.settings?.sshEnableBrowser === false) return false;
+  return tab.browserType !== 'none';
+}
+
+function activateTab(tabId) {
+  if (state.tabs.length === 0) {
+    state.homeTabOpen = true;
+    state.activeTabId = HOME_TAB_ID;
+  } else if (tabId === HOME_TAB_ID) {
+    state.activeTabId = state.homeTabOpen ? HOME_TAB_ID : state.tabs[0].id;
+  } else {
+    state.activeTabId = getTab(tabId) ? tabId : (state.homeTabOpen ? HOME_TAB_ID : state.tabs[0].id);
+  }
+  const isHome = state.activeTabId === HOME_TAB_ID;
+
+  els.welcomeView.classList.toggle('hidden', !isHome);
+  els.terminalStage.classList.toggle('hidden', isHome);
+
+  els.terminalStage.className = `terminal-stage mode-${state.splitMode} ${isHome ? 'hidden' : ''}`;
+
+  for (const tab of state.tabs) {
+    tab.hostEl.classList.add('hidden');
+  }
+  for (const pane of els.panes) {
+    pane.root.classList.add('hidden');
+  }
+
+  if (!isHome) {
+    const paneCount = state.splitMode === 'quad' ? 4 : state.splitMode === 'single' ? 1 : 2;
+    const activeTabObj = getTab(state.activeTabId);
+    const otherTabs = state.tabs.filter((t) => t.id !== state.activeTabId);
+    const visibleTabs = [activeTabObj, ...otherTabs].filter(Boolean).slice(0, paneCount);
+
+    visibleTabs.forEach((tab, idx) => {
+      const pane = els.panes[idx];
+      if (!pane) return;
+      pane.root.classList.remove('hidden');
+      pane.title.textContent = `${idx + 1}. ${tab.title}`;
+      pane.body.appendChild(tab.hostEl);
+      tab.hostEl.classList.remove('hidden');
+      const bg = tab.term?.options?.theme?.background || '#0c0c0c';
+      pane.body.style.backgroundColor = bg;
+      pane.root.style.backgroundColor = bg;
+    });
+  }
+
+  renderTabs();
+  fitAllVisible();
+  const active = getTab(state.activeTabId);
+  const vtabSftp = document.getElementById('vtab-sftp');
+  const showSftp = shouldShowSftpTab(active);
+  if (vtabSftp) vtabSftp.classList.toggle('hidden', !showSftp);
+
+  if (showSftp) {
+    active.term.focus();
+    const autoSwitch = active.protocol !== 'ssh' || state.settings?.sshAutoSwitchBrowser !== false;
+    if (autoSwitch) {
+      switchSidebarPanel('sftp');
+    }
+    refreshSftpPanel(active.sftpPath || '.');
+  } else {
+    if (active) active.term.focus();
+    const sftpPanel = document.getElementById('panel-sftp');
+    if (sftpPanel?.classList.contains('active')) {
+      switchSidebarPanel('sessions');
+    }
+  }
+  pollRemoteMonitor();
+}
+
+function persistLastOpenSessions() {
+  if (state.tabs.length === 0) return;
+  const snapshot = state.tabs.map((t) => ({ ...(t.sessionConfig || { type: t.type, name: t.title }) }));
+  window.mobaApi.sessions.saveLast?.(snapshot);
+}
+
+function closeTab(tabId) {
+  if (tabId === HOME_TAB_ID) {
+    if (state.tabs.length === 0) {
+      state.homeTabOpen = true;
+      activateTab(HOME_TAB_ID);
+      return;
+    }
+    state.homeTabOpen = false;
+    if (state.activeTabId === HOME_TAB_ID) {
+      state.activeTabId = state.tabs[0].id;
+    }
+    activateTab(state.activeTabId);
+    return;
+  }
+  const idx = state.tabs.findIndex((t) => t.id === tabId);
+  if (idx < 0) return;
+  const candidate = state.tabs[idx];
+  if (state.settings?.closePrompt && candidate.status === 'connected') {
+    if (!window.confirm(`Are you sure you want to close active session "${candidate.title}"?`)) {
+      return;
+    }
+  }
+  const [removed] = state.tabs.splice(idx, 1);
+  window.mobaApi.term.close(tabId);
+  removed.term.dispose();
+  removed.hostEl.remove();
+
+  if (state.tabs.length > 0) {
+    persistLastOpenSessions();
+  } else {
+    state.homeTabOpen = true;
+    state.activeTabId = HOME_TAB_ID;
+    if (state.splitMode !== 'single') {
+      state.splitMode = 'single';
+      document.querySelectorAll('.split-opt').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.splitMode === 'single');
+      });
+      document.getElementById('btn-toggle-split')?.classList.remove('active');
+      if (els.splitBtnLabel) els.splitBtnLabel.textContent = 'Split';
+    }
+  }
+  renderSessions();
+
+  if (state.activeTabId === tabId) {
+    const next = state.tabs[idx] || state.tabs[idx - 1] || null;
+    state.activeTabId = next ? next.id : HOME_TAB_ID;
+    if (!next) state.homeTabOpen = true;
+  }
+  activateTab(state.activeTabId);
+}
+
+const MXTCOLOR_KEYS = [
+  'Black', 'BoldBlack', 'Red', 'BoldRed', 'Green', 'BoldGreen',
+  'Yellow', 'BoldYellow', 'Blue', 'BoldBlue', 'Magenta', 'BoldMagenta',
+  'Cyan', 'BoldCyan', 'White', 'BoldWhite',
+  'ForegroundColour', 'BackgroundColour', 'CursorColour'
+];
+
+const BUILTIN_COLOR_SCHEMES = {
+  'Dark background / Light text': {
+    Black: '#1e1e1e', BoldBlack: '#808080', Red: '#ff6060', BoldRed: '#ff8080',
+    Green: '#0eb16c', BoldGreen: '#18ed93', Yellow: '#bebe12', BoldYellow: '#dedc12',
+    Blue: '#1296be', BoldBlue: '#1bbae9', Magenta: '#ff4dff', BoldMagenta: '#ff7dff',
+    Cyan: '#54ccef', BoldCyan: '#8eddf4', White: '#cccccc', BoldWhite: '#cccccc',
+    ForegroundColour: '#ececec', BackgroundColour: '#1e1e1e', CursorColour: '#b4b4c0'
+  },
+  'Light background / Dark text': {
+    Black: '#000000', BoldBlack: '#444444', Red: '#800000', BoldRed: '#aa0000',
+    Green: '#008000', BoldGreen: '#00aa00', Yellow: '#808000', BoldYellow: '#aaaa00',
+    Blue: '#000080', BoldBlue: '#0000aa', Magenta: '#800080', BoldMagenta: '#aa00aa',
+    Cyan: '#008080', BoldCyan: '#00aaaa', White: '#808080', BoldWhite: '#aaaaaa',
+    ForegroundColour: '#444444', BackgroundColour: '#ffffff', CursorColour: '#aaaaaa'
+  },
+  'Solarized dark': {
+    Black: '#073642', BoldBlack: '#808080', Red: '#dc322f', BoldRed: '#cb4b16',
+    Green: '#859900', BoldGreen: '#586e75', Yellow: '#b58900', BoldYellow: '#657b83',
+    Blue: '#268bd2', BoldBlue: '#839496', Magenta: '#d33682', BoldMagenta: '#6c71c4',
+    Cyan: '#2aa198', BoldCyan: '#93a1a1', White: '#eee8d5', BoldWhite: '#fdf6e3',
+    ForegroundColour: '#eee8d5', BackgroundColour: '#002b36', CursorColour: '#859900'
+  },
+  'Solarized light': {
+    Black: '#073642', BoldBlack: '#002b36', Red: '#dc322f', BoldRed: '#cb4b16',
+    Green: '#859900', BoldGreen: '#586e75', Yellow: '#b58900', BoldYellow: '#657b83',
+    Blue: '#268bd2', BoldBlue: '#839496', Magenta: '#d33682', BoldMagenta: '#6c71c4',
+    Cyan: '#2aa198', BoldCyan: '#93a1a1', White: '#eee8d5', BoldWhite: '#fdf6e3',
+    ForegroundColour: '#586e75', BackgroundColour: '#fdf6e3', CursorColour: '#eee8d5'
+  },
+  'Soft pastel': {
+    Black: '#0c0c0c', BoldBlack: '#808080', Red: '#d78787', BoldRed: '#df8787',
+    Green: '#afd787', BoldGreen: '#afdf87', Yellow: '#f7f7af', BoldYellow: '#ffffaf',
+    Blue: '#87afd7', BoldBlue: '#87afdf', Magenta: '#d7afd7', BoldMagenta: '#dfafdf',
+    Cyan: '#afd7d7', BoldCyan: '#afdfdf', White: '#e6e6e6', BoldWhite: '#eeeeee',
+    ForegroundColour: '#d0d0d0', BackgroundColour: '#1c1c1c', CursorColour: '#ffaf00'
+  },
+  'Bright': {
+    Black: '#000000', BoldBlack: '#808080', Red: '#ff6060', BoldRed: '#ff8080',
+    Green: '#60ff60', BoldGreen: '#80ff80', Yellow: '#ffff36', BoldYellow: '#ffff80',
+    Blue: '#3b78ff', BoldBlue: '#72a1ff', Magenta: '#ff36ff', BoldMagenta: '#ff82ff',
+    Cyan: '#36ffff', BoldCyan: '#82ffff', White: '#ececec', BoldWhite: '#ffffff',
+    ForegroundColour: '#edecec', BackgroundColour: '#010000', CursorColour: '#b6b4c0'
+  },
+  'Monokai': {
+    Black: '#000000', BoldBlack: '#808080', Red: '#f92672', BoldRed: '#dd4278',
+    Green: '#a6e22e', BoldGreen: '#9dc54b', Yellow: '#e6db74', BoldYellow: '#d1ca89',
+    Blue: '#66d9ef', BoldBlue: '#7accda', Magenta: '#ae81ff', BoldMagenta: '#b392ef',
+    Cyan: '#00d9d9', BoldCyan: '#c8f0f0', White: '#f5deb3', BoldWhite: '#ffffff',
+    ForegroundColour: '#f8f8f2', BackgroundColour: '#272822', CursorColour: '#ff8000'
+  },
+  'AfterGlow': {
+    Black: '#000000', BoldBlack: '#808080', Red: '#aa4244', BoldRed: '#cc7b7d',
+    Green: '#7e8d53', BoldGreen: '#a5b17c', Yellow: '#e4b46d', BoldYellow: '#ecc995',
+    Blue: '#6e9aba', BoldBlue: '#96b6cd', Magenta: '#9e5085', BoldMagenta: '#c083ac',
+    Cyan: '#80d5cf', BoldCyan: '#a9e2de', White: '#cccccc', BoldWhite: '#cccccc',
+    ForegroundColour: '#ececec', BackgroundColour: '#242424', CursorColour: '#b4b4c0'
+  },
+  'Monochrome': {
+    Black: '#000000', BoldBlack: '#808080', Red: '#ffffff', BoldRed: '#ffffff',
+    Green: '#ffffff', BoldGreen: '#ffffff', Yellow: '#ffffff', BoldYellow: '#ffffff',
+    Blue: '#ffffff', BoldBlue: '#ffffff', Magenta: '#ffffff', BoldMagenta: '#ffffff',
+    Cyan: '#ffffff', BoldCyan: '#ffffff', White: '#ffffff', BoldWhite: '#ffffff',
+    ForegroundColour: '#ffffff', BackgroundColour: '#000000', CursorColour: '#b4b4c0'
+  }
+};
+
+const DEFAULT_TERMINAL_COLORS = { ...BUILTIN_COLOR_SCHEMES['Dark background / Light text'] };
+
+function normalizeHexColor(c, fallback = '#000000') {
+  const s = String(c || '').trim().toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(s) ? s : fallback;
+}
+
+function normalizePaletteObj(raw) {
+  const out = { ...DEFAULT_TERMINAL_COLORS };
+  if (raw && typeof raw === 'object') {
+    for (const k of MXTCOLOR_KEYS) {
+      if (raw[k]) out[k] = normalizeHexColor(raw[k], out[k]);
+    }
+  }
+  return out;
+}
+
+function palettesEqual(a, b) {
+  if (!a || !b) return false;
+  for (const k of MXTCOLOR_KEYS) {
+    if (normalizeHexColor(a[k]) !== normalizeHexColor(b[k])) return false;
+  }
+  return true;
+}
+
+function getGlobalPalette() {
+  return normalizePaletteObj(state.settings?.terminalColors || DEFAULT_TERMINAL_COLORS);
+}
+
+function resolvePaletteForSession(session) {
+  if (session?.customColors && typeof session.customColors === 'object') {
+    return normalizePaletteObj(session.customColors);
+  }
+  const scheme = session?.colorScheme || '';
+  if (!scheme || scheme === 'dark' || scheme === 'Current global color theme') {
+    return getGlobalPalette();
+  }
+  if (BUILTIN_COLOR_SCHEMES[scheme]) {
+    return normalizePaletteObj(BUILTIN_COLOR_SCHEMES[scheme]);
+  }
+  if (state.settings?.customColorThemes?.[scheme]) {
+    return normalizePaletteObj(state.settings.customColorThemes[scheme]);
+  }
+  if (scheme === 'matrix') {
+    return normalizePaletteObj({
+      ...BUILTIN_COLOR_SCHEMES.Bright,
+      ForegroundColour: '#4ade80',
+      BackgroundColour: '#07130a',
+      CursorColour: '#22c55e'
+    });
+  }
+  if (scheme === 'ocean') {
+    return normalizePaletteObj({
+      ...BUILTIN_COLOR_SCHEMES.Bright,
+      ForegroundColour: '#e2e8f0',
+      BackgroundColour: '#0b1526',
+      CursorColour: '#38bdf8'
+    });
+  }
+  return getGlobalPalette();
+}
+
+function paletteToXtermTheme(pal) {
+  const bg = normalizeHexColor(pal.BackgroundColour, '#010000');
+  const r = parseInt(bg.slice(1, 3), 16);
+  const g = parseInt(bg.slice(3, 5), 16);
+  const b = parseInt(bg.slice(5, 7), 16);
+  const isLight = (r * 299 + g * 587 + b * 114) / 1000 > 140;
+  return {
+    background: bg,
+    foreground: normalizeHexColor(pal.ForegroundColour, '#edecec'),
+    cursor: normalizeHexColor(pal.CursorColour, '#b6b4c0'),
+    cursorAccent: bg,
+    selectionBackground: isLight ? 'rgba(37, 99, 235, 0.25)' : 'rgba(148, 163, 184, 0.32)',
+    black: pal.Black,
+    brightBlack: pal.BoldBlack,
+    red: pal.Red,
+    brightRed: pal.BoldRed,
+    green: pal.Green,
+    brightGreen: pal.BoldGreen,
+    yellow: pal.Yellow,
+    brightYellow: pal.BoldYellow,
+    blue: pal.Blue,
+    brightBlue: pal.BoldBlue,
+    magenta: pal.Magenta,
+    brightMagenta: pal.BoldMagenta,
+    cyan: pal.Cyan,
+    brightCyan: pal.BoldCyan,
+    white: pal.White,
+    brightWhite: pal.BoldWhite
+  };
+}
+
+function resolveCursorConfig(cursorType, explicitBlink) {
+  const t = String(cursorType || 'block').toLowerCase();
+  const isUnderline = t.includes('underline');
+  const isBar = t.includes('line') && !isUnderline;
+  const cursorStyle = isUnderline ? 'underline' : isBar ? 'bar' : 'block';
+  const cursorBlink = t.startsWith('blinking_')
+    ? true
+    : (explicitBlink !== undefined ? Boolean(explicitBlink) : false);
+  return { cursorStyle, cursorBlink };
+}
+
+function applyTerminalVisualOptions(tab) {
+  if (!tab || !tab.term) return;
+  const sess = tab.sessionConfig || {};
+  const g = state.settings || {};
+  const pal = resolvePaletteForSession(sess);
+  const theme = paletteToXtermTheme(pal);
+  const effectiveCursorType = sess.cursorType || g.cursorType || 'block';
+  const explicitBlink = sess.cursorType ? undefined : sess.cursorBlink;
+  const cur = resolveCursorConfig(effectiveCursorType, explicitBlink);
+  const boldAsBright = sess.boldAsBright !== undefined
+    ? Boolean(sess.boldAsBright)
+    : (g.boldAsBright !== false);
+
+  tab.term.options.theme = theme;
+  tab.term.options.cursorStyle = cur.cursorStyle;
+  tab.term.options.cursorBlink = cur.cursorBlink;
+  tab.term.options.drawBoldTextInBrightColors = boldAsBright;
+  if (tab.hostEl) {
+    tab.hostEl.style.backgroundColor = theme.background;
+    if (tab.hostEl.parentElement?.classList.contains('pane-body')) {
+      tab.hostEl.parentElement.style.backgroundColor = theme.background;
+      if (tab.hostEl.parentElement.parentElement?.classList.contains('terminal-pane')) {
+        tab.hostEl.parentElement.parentElement.style.backgroundColor = theme.background;
+      }
+    }
+  }
+}
+
+function getTerminalTheme(schemeOrSession) {
+  if (schemeOrSession && typeof schemeOrSession === 'object') {
+    return paletteToXtermTheme(resolvePaletteForSession(schemeOrSession));
+  }
+  return paletteToXtermTheme(resolvePaletteForSession({ colorScheme: schemeOrSession }));
+}
+
+function createTerminalTab(session, skipActivate = false) {
+  const tabId = `tab-${++state.tabCounter}`;
+  const hostEl = document.createElement('div');
+  hostEl.className = 'terminal-host hidden';
+
+  const g = state.settings || {};
+  const fontName = session.fontFamily || g.fontFamily || 'Consolas';
+  const fontSize = Number(session.fontSize || g.fontSize || 14);
+  const scrollback = Number(session.scrollback || g.scrollback || 5000);
+  const effectiveCursorType = session.cursorType || g.cursorType || 'block';
+  const explicitBlink = session.cursorType ? undefined : session.cursorBlink;
+  const cur = resolveCursorConfig(effectiveCursorType, explicitBlink);
+  const boldAsBright = session.boldAsBright !== undefined
+    ? Boolean(session.boldAsBright)
+    : (g.boldAsBright !== false);
+  const initialTheme = getTerminalTheme(session);
+  hostEl.style.backgroundColor = initialTheme.background;
+
+  const term = new Terminal({
+    cursorBlink: cur.cursorBlink,
+    cursorStyle: cur.cursorStyle,
+    drawBoldTextInBrightColors: boldAsBright,
+    fontFamily: `${fontName}, "Cascadia Mono", monospace`,
+    fontSize,
+    scrollback,
+    theme: initialTheme
+  });
+  const fitAddon = new FitAddon();
+  const searchAddon = new SearchAddon();
+  const webLinksAddon = new WebLinksAddon();
+  term.loadAddon(fitAddon);
+  term.loadAddon(searchAddon);
+  term.loadAddon(webLinksAddon);
+  term.open(hostEl);
+
+  // Copy on Select (authentic MobaXterm terminal selection copy)
+  term.onSelectionChange(() => {
+    const sel = term.getSelection();
+    if (sel) {
+      navigator.clipboard.writeText(sel).catch(() => {});
+    }
+  });
+
+  const isSshLike = session.type && session.type !== 'local' && session.type !== 'serial' && session.type !== 'file';
+  const normalizedType = isSshLike ? 'ssh' : 'local';
+
+  let resolvedSession = { ...session };
+  if (isSshLike && !resolvedSession.password && !resolvedSession.credentialId && resolvedSession.host) {
+    const proto = resolvedSession.type || 'ssh';
+    const user = resolvedSession.username || 'root';
+    const match = (state.credentials || []).find((c) =>
+      c.kind === 'password'
+      && (c.protocol || 'ssh') === proto
+      && c.username === user
+      && c.servername === resolvedSession.host
+      && c.password
+    );
+    if (match) resolvedSession.password = match.password;
+  }
+
+  const tab = {
+    id: tabId,
+    type: normalizedType,
+    protocol: resolvedSession.type || 'ssh',
+    browserType: resolvedSession.browserType || 'sftp',
+    followFolder: resolvedSession.followFolder !== undefined ? Boolean(resolvedSession.followFolder) : (state.settings?.followFolder !== false),
+    sessionConfig: resolvedSession,
+    title: session.name || (normalizedType === 'ssh' ? (resolvedSession.username ? `${resolvedSession.username}@${resolvedSession.host}` : resolvedSession.host || 'SSH') : session.shell || 'PowerShell'),
+    status: 'connecting',
+    statusLabel: 'Connecting...',
+    sftpPath: session.cwd || '.',
+    term,
+    fitAddon,
+    searchAddon,
+    hostEl,
+    pendingPrompt: null
+  };
+
+  const launchConnection = () => {
+    const cols = term.cols || 100;
+    const rows = term.rows || 30;
+    if (tab.protocol === 'telnet') {
+      window.mobaApi.term.openTelnet({ tabId, config: resolvedSession, cols, rows });
+    } else if (normalizedType === 'ssh') {
+      const browserAllowed = tab.browserType !== 'none' && (tab.protocol !== 'ssh' || state.settings?.sshEnableBrowser !== false);
+      if (!skipActivate && browserAllowed && state.settings?.sshAutoSwitchBrowser !== false) {
+        switchSidebarPanel('sftp');
+      }
+      window.mobaApi.term.openSsh({ tabId, config: resolvedSession, cols, rows }).then((res) => {
+        if (res?.ok && browserAllowed) {
+          tab.sftpPath = '.';
+          refreshSftpPanel('.');
+        }
+      });
+    } else {
+      window.mobaApi.term.openLocal({
+        tabId,
+        shell: resolvedSession.shell || 'powershell.exe',
+        cwd: resolvedSession.cwd,
+        cols,
+        rows,
+        startupCmd: resolvedSession.startupCmd || ''
+      }).then((res) => {
+        if (res?.cwd) {
+          tab.sftpPath = res.cwd;
+          refreshSftpPanel(res.cwd);
+        }
+      });
+    }
+  };
+
+  const startConnectOrPrompt = () => {
+    if (isSshLike && tab.protocol !== 'telnet' && !resolvedSession.credentialId) {
+      if (!resolvedSession.username) {
+        tab.pendingPrompt = { stage: 'username', buffer: '' };
+        tab.statusLabel = 'Waiting for username...';
+        updateStatusBar();
+        term.write('login as: ');
+        return;
+      }
+      if (!resolvedSession.password && !resolvedSession.privateKeyPath) {
+        tab.pendingPrompt = { stage: 'password', buffer: '' };
+        tab.statusLabel = 'Waiting for password...';
+        updateStatusBar();
+        term.write(`${resolvedSession.username}@${resolvedSession.host}'s password: `);
+        return;
+      }
+    }
+    launchConnection();
+  };
+
+  tab.reconnect = () => {
+    const hadAuthError = tab.status === 'error' && /auth/i.test(tab.statusLabel || '');
+    if (hadAuthError && !session.password && !resolvedSession.credentialId) {
+      resolvedSession.password = '';
+      tab.sessionConfig.password = '';
+    }
+    tab.pendingPrompt = null;
+    tab.status = 'connecting';
+    tab.statusLabel = 'Reconnecting...';
+    term.write('\r\n\x1b[36m[Reconnecting session...]\x1b[0m\r\n');
+    updateStatusBar();
+    renderSessions();
+    startConnectOrPrompt();
+  };
+
+  // Honor Lock terminal title setting on OSC title changes
+  term.onTitleChange((oscTitle) => {
+    const clean = (oscTitle || '').trim();
+    if (!clean || tab.sessionConfig?.lockTitle) return;
+    tab.title = clean;
+    renderTabs();
+    if (tab.id === state.activeTabId && els.panes[0]?.title) {
+      els.panes[0].title.textContent = `1. ${tab.title}`;
+    }
+  });
+
+  term.onData((data) => {
+    if ((tab.status === 'idle' || tab.status === 'error') && !tab.pendingPrompt) {
+      if (data === 'r' || data === 'R') {
+        tab.reconnect();
+      }
+      return;
+    }
+    if (tab.pendingPrompt) {
+      for (const ch of data) {
+        if (ch === '\r' || ch === '\n') {
+          term.write('\r\n');
+          const val = tab.pendingPrompt.buffer;
+          if (tab.pendingPrompt.stage === 'username') {
+            const enteredUser = val.trim();
+            if (!enteredUser) {
+              tab.pendingPrompt.buffer = '';
+              term.write('login as: ');
+              return;
+            }
+            resolvedSession.username = enteredUser;
+            tab.sessionConfig.username = enteredUser;
+            if (!session.name) {
+              tab.title = `${enteredUser}@${resolvedSession.host}`;
+              renderTabs();
+            }
+            if (!resolvedSession.password) {
+              const proto = resolvedSession.type || 'ssh';
+              const match = (state.credentials || []).find((c) =>
+                c.kind === 'password'
+                && (c.protocol || 'ssh') === proto
+                && c.username === enteredUser
+                && c.servername === resolvedSession.host
+                && c.password
+              );
+              if (match) resolvedSession.password = match.password;
+            }
+            if (!resolvedSession.password && !resolvedSession.privateKeyPath) {
+              tab.pendingPrompt = { stage: 'password', buffer: '' };
+              term.write(`${enteredUser}@${resolvedSession.host}'s password: `);
+              return;
+            }
+            tab.pendingPrompt = null;
+            launchConnection();
+            return;
+          }
+          if (tab.pendingPrompt.stage === 'password') {
+            resolvedSession.password = val;
+            tab.sessionConfig.password = val;
+            tab.pendingPrompt = null;
+            launchConnection();
+            return;
+          }
+        } else if (ch === '\x03') {
+          term.write('^C\r\n\x1b[33mPress R to reconnect session\x1b[0m\r\n');
+          tab.pendingPrompt = null;
+          tab.status = 'idle';
+          tab.statusLabel = 'Cancelled';
+          updateStatusBar();
+          return;
+        } else if (ch === '\x7f' || ch === '\b') {
+          if (tab.pendingPrompt.buffer.length > 0) {
+            tab.pendingPrompt.buffer = tab.pendingPrompt.buffer.slice(0, -1);
+            if (tab.pendingPrompt.stage === 'username') term.write('\b \b');
+          }
+        } else if (ch >= ' ') {
+          tab.pendingPrompt.buffer += ch;
+          if (tab.pendingPrompt.stage === 'username') term.write(ch);
+        }
+      }
+      return;
+    }
+
+    const outData = (state.settings?.backspaceCtrlH && data === '\x7f') ? '\x08' : data;
+    if (state.multiExec) {
+      for (const t of state.tabs) {
+        window.mobaApi.term.write(t.id, outData);
+      }
+    } else {
+      window.mobaApi.term.write(tabId, outData);
+    }
+  });
+
+  hostEl.addEventListener('contextmenu', async (e) => {
+    if (state.settings?.pasteRightClick === false || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    try {
+      const clipText = await navigator.clipboard.readText();
+      if (!clipText) return;
+      if (state.settings?.pasteWarnMultiline !== false && /\r|\n/.test(clipText)) {
+        const lineCount = clipText.split(/\r?\n/).length;
+        if (!window.confirm(`Clipboard contains multiple lines (${lineCount} lines).\nAre you sure you want to paste into the terminal?`)) {
+          return;
+        }
+      }
+      if (tab.pendingPrompt) {
+        for (const ch of clipText) {
+          if (ch >= ' ') {
+            tab.pendingPrompt.buffer += ch;
+            if (tab.pendingPrompt.stage === 'username') term.write(ch);
+          }
+        }
+        return;
+      }
+      if (state.multiExec) {
+        for (const t of state.tabs) {
+          window.mobaApi.term.write(t.id, clipText);
+        }
+      } else {
+        window.mobaApi.term.write(tabId, clipText);
+      }
+    } catch {}
+  });
+
+  state.tabs.push(tab);
+  persistLastOpenSessions();
+  if (!skipActivate) activateTab(tabId);
+
+  startConnectOrPrompt();
+  return tab;
+}
+
+function switchSidebarPanel(panelName) {
+  if (panelName === 'sftp' && document.getElementById('vtab-sftp')?.classList.contains('hidden')) {
+    panelName = 'sessions';
+  }
+  if (els.sidebar.classList.contains('collapsed')) {
+    toggleSidebar(false);
+  }
+  document.querySelectorAll('.sidebar-tab').forEach((b) => {
+    b.classList.toggle('active', b.dataset.panel === panelName);
+  });
+  document.querySelectorAll('.sidebar-panel').forEach((p) => {
+    p.classList.toggle('active', p.id === `panel-${panelName}`);
+  });
+  if (panelName === 'sftp') refreshSftpPanel();
+}
+
+// Item 4: Export & Import Sessions (.mxtsessions / .json)
+async function handleExportSessions() {
+  const res = await window.mobaApi.sessions.exportFile();
+  if (res?.ok) {
+    els.statusText.textContent = `Exported ${res.count} sessions to ${res.filePath}`;
+  }
+}
+
+async function handleImportSessions() {
+  const res = await window.mobaApi.sessions.importFile();
+  if (res?.ok && res.sessions) {
+    state.sessions = res.sessions;
+    renderSessions();
+    els.statusText.textContent = `Imported ${res.importedCount} sessions successfully`;
+  }
+}
+
+async function duplicateSession(session) {
+  const copy = {
+    ...session,
+    id: `sess-${Date.now()}`,
+    name: `${session.name} (Copy)`
+  };
+  state.sessions = await window.mobaApi.sessions.save(copy);
+  renderSessions();
+}
+
+function updateFolderModalIconPreview() {
+  const iconInput = document.getElementById('folder-modal-icon');
+  const preview = document.getElementById('folder-icon-preview');
+  if (preview && iconInput) {
+    preview.innerHTML = renderFolderIconHtml(iconInput.value, false);
+  }
+}
+
+function normalizeFolderPathClient(raw) {
+  return String(raw || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((seg) => seg.trim())
+    .filter(Boolean)
+    .join('/');
+}
+
+function openFolderModal(oldName = '', parentFolder = '') {
+  const modal = document.getElementById('folder-modal');
+  const titleEl = document.getElementById('folder-modal-title');
+  const oldInput = document.getElementById('folder-modal-oldname');
+  const parentInput = document.getElementById('folder-modal-parent');
+  const parentHint = document.getElementById('folder-modal-parent-hint');
+  const nameInput = document.getElementById('folder-modal-name');
+  const iconInput = document.getElementById('folder-modal-icon');
+  if (!modal) return;
+
+  const cleanOld = normalizeFolderPathClient(oldName);
+  const derivedParent = cleanOld
+    ? (cleanOld.includes('/') ? cleanOld.slice(0, cleanOld.lastIndexOf('/')) : '')
+    : normalizeFolderPathClient(parentFolder);
+  const leafName = cleanOld
+    ? (cleanOld.includes('/') ? cleanOld.slice(cleanOld.lastIndexOf('/') + 1) : cleanOld)
+    : '';
+
+  if (titleEl) {
+    titleEl.textContent = cleanOld
+      ? 'Edit folder'
+      : (derivedParent ? `New subfolder` : 'New folder');
+  }
+  if (oldInput) oldInput.value = cleanOld;
+  if (parentInput) parentInput.value = derivedParent;
+  if (parentHint) {
+    parentHint.textContent = derivedParent ? `Inside folder: ${derivedParent}` : '';
+    parentHint.classList.toggle('hidden', !derivedParent);
+  }
+  if (nameInput) nameInput.value = leafName;
+  if (iconInput) iconInput.value = cleanOld ? (state.folderIcons?.[cleanOld] || 'folder') : 'folder';
+  updateFolderModalIconPreview();
+  modal.classList.remove('hidden');
+  nameInput?.focus();
+  nameInput?.select();
+}
+
+function closeFolderModal() {
+  document.getElementById('folder-modal')?.classList.add('hidden');
+}
+
+function createNewFolderFlow(parentFolder = '') {
+  openFolderModal('', parentFolder);
+}
+
+function renameFolderFlow(oldName) {
+  openFolderModal(oldName);
+}
+
+async function deleteFolderFlow(folderName, deleteSessions = false) {
+  const res = await window.mobaApi.folders.delete(folderName, deleteSessions);
+  state.sessions = res.sessions;
+  state.folders = res.folders;
+  if (res.folderIcons) state.folderIcons = res.folderIcons;
+  renderSessions();
+}
+
+async function moveSessionToFolderFlow(session, targetFolder) {
+  const folder = targetFolder || await askInputModal({
+    title: 'Move Session to Folder',
+    label: `Destination folder for "${session.name}"`,
+    defaultValue: session.folder || 'General'
+  });
+  if (!folder) return;
+  const res = await window.mobaApi.sessions.moveToFolder(session.id, folder);
+  state.sessions = res.sessions;
+  state.folders = res.folders;
+  state.collapsedFolders.delete(folder);
+  renderSessions();
+}
+
+function renderSessions() {
+  const sidebarQuery = els.sessionFilter.value.trim().toLowerCase();
+  const homeQuery = (els.homeSessionSearch?.value || '').trim().toLowerCase();
+
+  const filteredTree = state.sessions.filter((s) =>
+    `${s.name} ${s.folder || ''} ${s.host || ''}`.toLowerCase().includes(sidebarQuery)
+  );
+
+  const rootFoldersMap = new Map();
+  const rootItems = [];
+
+  const ensureFolderNode = (rawPath) => {
+    const clean = normalizeFolderPathClient(rawPath);
+    if (!clean) return null;
+    const parts = clean.split('/');
+    let curMap = rootFoldersMap;
+    let acc = '';
+    let node = null;
+    for (const part of parts) {
+      acc = acc ? `${acc}/${part}` : part;
+      if (!curMap.has(part)) {
+        curMap.set(part, {
+          fullPath: acc,
+          leafName: part,
+          subfolders: new Map(),
+          sessions: []
+        });
+      }
+      node = curMap.get(part);
+      curMap = node.subfolders;
+    }
+    return node;
+  };
+
+  // Seed all persisted folders (including empty & nested ones) when not filtering
+  if (!sidebarQuery) {
+    for (const f of state.folders) {
+      if (f) ensureFolderNode(f);
+    }
+  }
+  for (const s of filteredTree) {
+    const folder = normalizeFolderPathClient(s.folder || '');
+    if (!folder) {
+      rootItems.push(s);
+    } else {
+      const fNode = ensureFolderNode(folder);
+      if (fNode) fNode.sessions.push(s);
+    }
+  }
+
+  const naturalCmp = (a, b) =>
+    String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
+
+  const sortFolderMapRecursively = (folderMap) => {
+    const sortedEntries = [...folderMap.entries()].sort((a, b) => naturalCmp(a[1].leafName, b[1].leafName));
+    folderMap.clear();
+    for (const [k, node] of sortedEntries) {
+      node.sessions.sort((a, b) => naturalCmp(a.name, b.name));
+      sortFolderMapRecursively(node.subfolders);
+      folderMap.set(k, node);
+    }
+  };
+  sortFolderMapRecursively(rootFoldersMap);
+  rootItems.sort((a, b) => naturalCmp(a.name, b.name));
+
+  const existingIdSet = new Set(state.sessions.map((s) => s.id));
+  for (const id of [...state.selectedSessionIds]) {
+    if (!existingIdSet.has(id)) state.selectedSessionIds.delete(id);
+  }
+  if (state.selectedSessionId && !existingIdSet.has(state.selectedSessionId)) {
+    state.selectedSessionId = [...state.selectedSessionIds][0] || null;
+  }
+  if (state.selectedSessionIds.size === 0 && !state.selectedSessionId && state.sessions.length > 0 && state._didInitSelection !== true) {
+    const defaultSel = state.sessions[0];
+    state.selectedSessionId = defaultSel.id;
+    state.selectedSessionIds = new Set([defaultSel.id]);
+    state._didInitSelection = true;
+  }
+
+  const visibleSessionIds = [];
+  const collectVisibleFromNode = (node) => {
+    if (state.collapsedFolders.has(node.fullPath)) return;
+    for (const childNode of node.subfolders.values()) {
+      collectVisibleFromNode(childNode);
+    }
+    for (const s of node.sessions) {
+      visibleSessionIds.push(s.id);
+    }
+  };
+  for (const topNode of rootFoldersMap.values()) {
+    collectVisibleFromNode(topNode);
+  }
+  for (const s of rootItems) {
+    visibleSessionIds.push(s.id);
+  }
+
+  const escapeHtml = (str) => String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+  const buildSessionItemEl = (s) => {
+    const isSelected = state.selectedSessionIds.has(s.id);
+    const isConnected = state.tabs.some((t) =>
+      t.status === 'connected' && (
+        (s.id && t.sessionConfig?.id === s.id)
+        || (s.host && t.sessionConfig?.host === s.host && (t.sessionConfig?.username || '') === (s.username || '') && (t.protocol || 'ssh') === (s.type || 'ssh'))
+      )
+    );
+    const itemEl = document.createElement('div');
+    itemEl.className = `session-item ${isSelected ? 'selected' : ''}`;
+    itemEl.draggable = true;
+    if (s.comments && s.comments.trim()) {
+      itemEl.dataset.mobaHint = `<b>${escapeHtml(s.name)}</b><br>${escapeHtml(s.comments.trim()).replace(/\r?\n/g, '<br>')}`;
+    }
+    const badgeHtml = renderSessionIconHtml(s);
+    itemEl.innerHTML = `
+      <div class="session-meta">
+        ${badgeHtml}
+        <span class="session-name"></span>
+        ${isConnected ? '<span class="session-active-dot" title="Active session"></span>' : ''}
+      </div>
+    `;
+    itemEl.querySelector('.session-name').textContent = s.name;
+
+    itemEl.addEventListener('dragstart', (e) => {
+      if (!state.selectedSessionIds.has(s.id)) {
+        state.selectedSessionIds = new Set([s.id]);
+        state.selectedSessionId = s.id;
+      }
+      const dragIds = [...state.selectedSessionIds];
+      e.dataTransfer?.setData('application/x-moba-sessions', JSON.stringify(dragIds));
+      e.dataTransfer?.setData('text/plain', s.id);
+      e.dataTransfer.effectAllowed = 'move';
+    });
+
+    itemEl.addEventListener('click', (e) => {
+      if (e.shiftKey && state.selectedSessionId) {
+        const anchorIdx = visibleSessionIds.indexOf(state.selectedSessionId);
+        const targetIdx = visibleSessionIds.indexOf(s.id);
+        if (anchorIdx >= 0 && targetIdx >= 0) {
+          const [lo, hi] = anchorIdx < targetIdx ? [anchorIdx, targetIdx] : [targetIdx, anchorIdx];
+          const rangeIds = visibleSessionIds.slice(lo, hi + 1);
+          if (e.ctrlKey || e.metaKey) {
+            for (const rid of rangeIds) state.selectedSessionIds.add(rid);
+          } else {
+            state.selectedSessionIds = new Set(rangeIds);
+          }
+        } else {
+          state.selectedSessionIds = new Set([s.id]);
+          state.selectedSessionId = s.id;
+        }
+      } else if (e.ctrlKey || e.metaKey) {
+        if (state.selectedSessionIds.has(s.id)) {
+          state.selectedSessionIds.delete(s.id);
+          if (state.selectedSessionId === s.id) {
+            state.selectedSessionId = [...state.selectedSessionIds].pop() || null;
+          }
+        } else {
+          state.selectedSessionIds.add(s.id);
+          state.selectedSessionId = s.id;
+        }
+      } else {
+        state.selectedSessionIds = new Set([s.id]);
+        state.selectedSessionId = s.id;
+      }
+      renderSessions();
+    });
+    itemEl.addEventListener('dblclick', () => createTerminalTab(s));
+
+    itemEl.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!state.selectedSessionIds.has(s.id)) {
+        state.selectedSessionIds = new Set([s.id]);
+        state.selectedSessionId = s.id;
+        renderSessions();
+      }
+
+      const selectedList = state.sessions.filter((x) => state.selectedSessionIds.has(x.id));
+      const targets = selectedList.length > 0 ? selectedList : [s];
+      const count = targets.length;
+      const isMulti = count > 1;
+
+      const pasteItem = {
+        icon: '<span style="color:#cbd5e1">&#128203;</span>',
+        label: state.copiedSessionName
+          ? `Paste settings from "${state.copiedSessionName}" session`
+          : 'Paste session settings',
+        disabled: !state.copiedSessionSettings,
+        onClick: async () => {
+          if (!state.copiedSessionSettings) return;
+          const template = JSON.parse(JSON.stringify(state.copiedSessionSettings));
+          const updatedBatch = targets.map((sess) => ({
+            ...sess,
+            ...template,
+            id: sess.id,
+            name: sess.name,
+            folder: sess.folder,
+            host: sess.host,
+            icon: sess.icon,
+            comments: sess.comments
+          }));
+          state.sessions = await window.mobaApi.sessions.saveMany(updatedBatch);
+          renderSessions();
+          els.statusText.textContent = isMulti
+            ? `Pasted session settings into ${updatedBatch.length} selected sessions.`
+            : `Pasted session settings into "${s.name}".`;
+        }
+      };
+
+      if (isMulti) {
+        showContextMenu(e.clientX, e.clientY, [
+          {
+            icon: '<span style="color:#facc15">&#9733;</span>',
+            label: `Execute these ${count} sessions`,
+            onClick: () => {
+              targets.forEach((sess, idx) => createTerminalTab(sess, idx < targets.length - 1));
+            }
+          },
+          { sep: true },
+          {
+            icon: '<span style="color:#f87171">&#128465;</span>',
+            label: 'Delete sessions',
+            onClick: async () => {
+              state.sessions = await window.mobaApi.sessions.deleteMany(targets.map((x) => x.id));
+              state.selectedSessionIds.clear();
+              renderSessions();
+            }
+          },
+          { sep: true },
+          pasteItem
+        ]);
+        return;
+      }
+
+      showContextMenu(e.clientX, e.clientY, [
+        {
+          icon: '<span style="color:#facc15">&#9733;</span>',
+          label: 'Execute',
+          onClick: () => createTerminalTab(s)
+        },
+        {
+          icon: '<span style="color:#cbd5e1">&#128100;</span>',
+          label: 'Connect as...',
+          onClick: async () => {
+            const user = await askInputModal({
+              title: 'Connect as...',
+              label: `Username for ${s.host || s.name}:`,
+              defaultValue: s.username || 'root'
+            });
+            if (!user) return;
+            createTerminalTab({ ...s, username: user.trim() });
+          }
+        },
+        {
+          icon: '<span style="color:#f59e0b">&#128193;</span>',
+          label: 'SFTP session',
+          onClick: () => createTerminalTab({ ...s, type: 'sftp', browserType: 'sftp', name: `${s.name} (SFTP)` })
+        },
+        {
+          icon: '<span style="color:#38bdf8">&#128225;</span>',
+          label: 'Ping host',
+          onClick: () => {
+            const target = s.host || '127.0.0.1';
+            createTerminalTab({
+              type: 'local',
+              name: `Ping ${target}`,
+              shell: 'cmd.exe',
+              startupCmd: `ping ${target}`
+            });
+          }
+        },
+        { sep: true },
+        {
+          icon: '<span style="color:#93c5fd">&#9998;</span>',
+          label: 'Rename session',
+          onClick: async () => {
+            const newName = await askInputModal({
+              title: 'Rename session',
+              label: 'New session name:',
+              defaultValue: s.name
+            });
+            if (!newName || !newName.trim()) return;
+            state.sessions = await window.mobaApi.sessions.save({ ...s, name: newName.trim() });
+            renderSessions();
+          }
+        },
+        {
+          icon: '<span style="color:#60a5fa">&#9881;</span>',
+          label: 'Edit session',
+          onClick: () => openSessionModal(s)
+        },
+        {
+          icon: '<span style="color:#f87171">&#128465;</span>',
+          label: 'Delete session',
+          onClick: async () => {
+            state.sessions = await window.mobaApi.sessions.delete(s.id);
+            state.selectedSessionIds.delete(s.id);
+            renderSessions();
+          }
+        },
+        {
+          icon: '<span style="color:#fbbf24">&#128273;</span>',
+          label: 'Duplicate session',
+          onClick: () => duplicateSession(s)
+        },
+        { sep: true },
+        {
+          icon: '<span style="color:#60a5fa">&#128203;</span>',
+          label: 'Copy session settings',
+          onClick: async () => {
+            const { id, name, folder, host, icon, comments, ...settingsOnly } = s;
+            state.copiedSessionSettings = JSON.parse(JSON.stringify(settingsOnly));
+            state.copiedSessionName = s.name;
+            try {
+              await navigator.clipboard.writeText(JSON.stringify(settingsOnly, null, 2));
+            } catch {}
+            els.statusText.textContent = `Copied "${s.name}" settings.`;
+          }
+        },
+        pasteItem
+      ]);
+    });
+
+    return itemEl;
+  };
+
+  const collectSubtreeSessions = (node, out = []) => {
+    for (const sub of node.subfolders.values()) {
+      collectSubtreeSessions(sub, out);
+    }
+    for (const s of node.sessions) {
+      out.push(s);
+    }
+    return out;
+  };
+
+  const buildFolderGroupEl = (node) => {
+    const folder = node.fullPath;
+    const allItems = collectSubtreeSessions(node, []);
+    const isCollapsed = state.collapsedFolders.has(folder);
+    const groupEl = document.createElement('div');
+    groupEl.className = `folder-group ${isCollapsed ? 'collapsed' : ''}`;
+    const chevronSvg = isCollapsed
+      ? '<svg viewBox="0 0 12 12" width="11" height="11"><path d="M4 2.2L8.2 6 4 9.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+      : '<svg viewBox="0 0 12 12" width="11" height="11"><path d="M2.2 4.2L6 8.2 9.8 4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    groupEl.innerHTML = `
+      <div class="folder-header" draggable="true">
+        <span class="folder-chevron">${chevronSvg}</span>
+        <span class="folder-icon">${renderFolderIconHtml(folder, true, isCollapsed)}</span>
+        <span class="folder-name"></span>
+      </div>
+      <div class="folder-children"></div>
+    `;
+    const headerEl = groupEl.querySelector('.folder-header');
+    headerEl.querySelector('.folder-name').textContent = node.leafName;
+
+    headerEl.addEventListener('dragstart', (e) => {
+      e.stopPropagation();
+      e.dataTransfer?.setData('application/x-moba-folder', folder);
+      e.dataTransfer.effectAllowed = 'move';
+    });
+
+    headerEl.addEventListener('click', () => {
+      if (state.collapsedFolders.has(folder)) state.collapsedFolders.delete(folder);
+      else state.collapsedFolders.add(folder);
+      renderSessions();
+    });
+
+    // Right-click Context Menu on Folder
+    headerEl.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const pasteLabel = state.copiedSessionName
+        ? `Paste settings from "${state.copiedSessionName}" session`
+        : 'Paste session settings';
+
+      showContextMenu(e.clientX, e.clientY, [
+        {
+          icon: '<span style="color:#38bdf8">&#128421;</span>',
+          label: 'New session',
+          onClick: () => openSessionModal({ folder }, 'ssh')
+        },
+        {
+          icon: '<span style="color:#93c5fd">&#128193;</span>',
+          label: 'New folder',
+          onClick: () => createNewFolderFlow(folder)
+        },
+        {
+          icon: '<span style="color:#60a5fa">&#9881;</span>',
+          label: 'Edit folder',
+          onClick: () => renameFolderFlow(folder)
+        },
+        {
+          icon: '<span style="color:#f87171">&#128465;</span>',
+          label: 'Delete folder',
+          onClick: () => deleteFolderFlow(folder, true)
+        },
+        { sep: true },
+        {
+          icon: '<span style="color:#facc15">&#128194;</span>',
+          label: 'Import sessions into this folder',
+          onClick: async () => {
+            const res = await window.mobaApi.sessions.importFile({ targetFolder: folder });
+            if (res?.ok) {
+              state.sessions = res.sessions;
+              if (res.folders) state.folders = res.folders;
+              state.collapsedFolders.delete(folder);
+              renderSessions();
+              els.statusText.textContent = `Imported ${res.importedCount} session(s) into "${folder}".`;
+            }
+          }
+        },
+        {
+          icon: '<span style="color:#fb923c">&#128190;</span>',
+          label: 'Export sessions from this folder',
+          disabled: allItems.length === 0,
+          onClick: async () => {
+            const res = await window.mobaApi.sessions.exportFile({ folder });
+            if (res?.ok) {
+              els.statusText.textContent = `Exported ${res.count} session(s) from "${folder}" to ${res.filePath}`;
+            }
+          }
+        },
+        { sep: true },
+        {
+          icon: '<span style="color:#818cf8">&#10145;</span>',
+          label: 'Execute all sessions from this folder',
+          disabled: allItems.length === 0,
+          onClick: () => {
+            allItems.forEach((sess, idx) => {
+              createTerminalTab(sess, idx < allItems.length - 1);
+            });
+          }
+        },
+        { sep: true },
+        {
+          icon: '<span style="color:#cbd5e1">&#128203;</span>',
+          label: pasteLabel,
+          disabled: !state.copiedSessionSettings || allItems.length === 0,
+          onClick: async () => {
+            if (!state.copiedSessionSettings || allItems.length === 0) return;
+            const template = JSON.parse(JSON.stringify(state.copiedSessionSettings));
+            const updatedBatch = allItems.map((sess) => ({
+              ...sess,
+              ...template,
+              id: sess.id,
+              name: sess.name,
+              folder: sess.folder,
+              host: sess.host,
+              icon: sess.icon,
+              comments: sess.comments
+            }));
+            state.sessions = await window.mobaApi.sessions.saveMany(updatedBatch);
+            renderSessions();
+            els.statusText.textContent = `Pasted settings from "${state.copiedSessionName || 'copied session'}" into ${updatedBatch.length} session(s) in "${folder}".`;
+          }
+        }
+      ]);
+    });
+
+    // Drag & Drop target on Folder Header / Group (supports both sessions and folders!)
+    groupEl.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      groupEl.classList.add('drop-target');
+    });
+    groupEl.addEventListener('dragleave', (e) => {
+      e.stopPropagation();
+      if (!groupEl.contains(e.relatedTarget)) {
+        groupEl.classList.remove('drop-target');
+      }
+    });
+    groupEl.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      groupEl.classList.remove('drop-target');
+
+      const draggedFolder = e.dataTransfer?.getData('application/x-moba-folder');
+      if (draggedFolder) {
+        if (draggedFolder === folder || folder.startsWith(`${draggedFolder}/`)) return;
+        const leaf = draggedFolder.includes('/')
+          ? draggedFolder.slice(draggedFolder.lastIndexOf('/') + 1)
+          : draggedFolder;
+        const destPath = `${folder}/${leaf}`;
+        if (destPath === draggedFolder) return;
+        const res = await window.mobaApi.folders.rename(draggedFolder, destPath);
+        if (res) {
+          state.sessions = res.sessions;
+          state.folders = res.folders;
+          if (res.folderIcons) state.folderIcons = res.folderIcons;
+          state.collapsedFolders.delete(folder);
+          renderSessions();
+        }
+        return;
+      }
+
+      let ids = [];
+      const multiRaw = e.dataTransfer?.getData('application/x-moba-sessions');
+      if (multiRaw) {
+        try { ids = JSON.parse(multiRaw); } catch {}
+      }
+      if (!ids.length) {
+        const singleId = e.dataTransfer?.getData('text/plain');
+        if (singleId) ids = [singleId];
+      }
+      if (!ids.length) return;
+      const res = await window.mobaApi.sessions.moveManyToFolder(ids, folder);
+      state.sessions = res.sessions;
+      state.folders = res.folders;
+      state.collapsedFolders.delete(folder);
+      renderSessions();
+    });
+
+    const childrenEl = groupEl.querySelector('.folder-children');
+    for (const subNode of node.subfolders.values()) {
+      childrenEl.appendChild(buildFolderGroupEl(subNode));
+    }
+    for (const s of node.sessions) {
+      childrenEl.appendChild(buildSessionItemEl(s));
+    }
+    if (node.subfolders.size === 0 && node.sessions.length === 0) {
+      const emptyHint = document.createElement('div');
+      emptyHint.className = 'folder-empty-hint';
+      emptyHint.textContent = '(empty — drag session here)';
+      childrenEl.appendChild(emptyHint);
+    }
+    return groupEl;
+  };
+
+  els.sessionTree.innerHTML = '';
+  for (const topNode of rootFoldersMap.values()) {
+    els.sessionTree.appendChild(buildFolderGroupEl(topNode));
+  }
+
+  for (const s of rootItems) {
+    els.sessionTree.appendChild(buildSessionItemEl(s));
+  }
+
+  const filteredHome = state.sessions.filter((s) =>
+    `${s.name} ${s.folder || ''} ${s.host || ''}`.toLowerCase().includes(homeQuery)
+  );
+
+  els.welcomeSessionList.innerHTML = '';
+  const emptyHintEl = document.getElementById('welcome-empty-hint');
+  if (emptyHintEl) {
+    emptyHintEl.classList.toggle('hidden', filteredHome.length > 0);
+  }
+  for (const s of filteredHome.slice(0, 9)) {
+    const chip = document.createElement('button');
+    chip.className = `welcome-session-chip ${s.id === state.selectedSessionId ? 'selected' : ''}`;
+    const badgeHtml = renderSessionIconHtml(s);
+    chip.innerHTML = `${badgeHtml}<span class="chip-title"></span>`;
+    chip.querySelector('.chip-title').textContent = s.name;
+    chip.addEventListener('click', () => createTerminalTab(s));
+    chip.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      showContextMenu(e.clientX, e.clientY, [
+        {
+          icon: '<span style="color:#facc15">&#9733;</span>',
+          label: 'Connect session',
+          onClick: () => createTerminalTab(s)
+        },
+        {
+          icon: '<span style="color:#60a5fa">&#9881;</span>',
+          label: 'Edit session...',
+          onClick: () => openSessionModal(s)
+        },
+        {
+          icon: '<span style="color:#fbbf24">&#128273;</span>',
+          label: 'Duplicate session',
+          onClick: () => duplicateSession(s)
+        }
+      ]);
+    });
+    els.welcomeSessionList.appendChild(chip);
+  }
+}
+
+function selectWizardType(wizType) {
+  const effectiveType = PROTOCOL_DEFAULTS[wizType] ? wizType : 'ssh';
+  const info = PROTOCOL_DEFAULTS[effectiveType];
+  els.fieldType.value = effectiveType;
+  els.wizBasicLegend.textContent = info.legend;
+  if (info.port > 0) els.fieldPort.value = info.port;
+
+  document.querySelectorAll('.wiz-type-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.wizType === effectiveType);
+  });
+
+  const isLocalMode = info.mode === 'local';
+  els.groupSsh.classList.toggle('hidden', isLocalMode);
+  els.groupLocal.classList.toggle('hidden', !isLocalMode);
+}
+
+function selectWizardSubtab(subtabName) {
+  document.querySelectorAll('#session-modal .wiz-subtab[data-subtab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.subtab === subtabName);
+  });
+  document.querySelectorAll('#session-modal .wiz-subpanel').forEach((panel) => {
+    panel.classList.toggle('active', panel.id === `subpanel-${subtabName}`);
+  });
+}
+
+function updateModalIconPreview() {
+  const iconVal = els.fieldIcon.value;
+  const type = els.fieldType.value || 'ssh';
+  els.sessionIconPreview.innerHTML = renderSessionIconHtml(iconVal, type);
+}
+
+let iconPickerCallback = null;
+
+let iconPickerFolderMode = false;
+
+function renderIconPickerGrid(currentIcon) {
+  els.builtinIconGrid.innerHTML = '';
+  for (const ico of BUILTIN_ICONS) {
+    if (!iconPickerFolderMode && FOLDER_PALETTES[ico.id] && ico.id !== 'folder') continue;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `icon-choice-btn ${currentIcon === ico.id ? 'selected' : ''}`;
+    btn.title = iconPickerFolderMode && !FOLDER_PALETTES[ico.id] ? `Folder — ${ico.label}` : ico.label;
+    btn.innerHTML = iconPickerFolderMode ? renderFolderIconHtml(ico.id, false, false) : ico.html;
+    btn.addEventListener('click', () => {
+      closeIconPickerModal();
+      if (iconPickerCallback) iconPickerCallback(ico.id);
+    });
+    els.builtinIconGrid.appendChild(btn);
+  }
+
+  els.customIconGrid.innerHTML = '';
+  for (const custom of state.customIcons) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `icon-choice-btn ${currentIcon === custom.dataUrl ? 'selected' : ''}`;
+    btn.title = `${custom.name} (Right-click to remove)`;
+    btn.innerHTML = iconPickerFolderMode
+      ? renderFolderIconHtml(custom.dataUrl, false, false)
+      : `<img src="${custom.dataUrl}" alt="" />`;
+    btn.addEventListener('click', () => {
+      closeIconPickerModal();
+      if (iconPickerCallback) iconPickerCallback(custom.dataUrl);
+    });
+    btn.addEventListener('contextmenu', async (e) => {
+      e.preventDefault();
+      state.customIcons = await window.mobaApi.customIcons.delete(custom.id);
+      renderIconPickerGrid(currentIcon);
+    });
+    els.customIconGrid.appendChild(btn);
+  }
+
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'icon-add-custom-btn';
+  addBtn.title = 'Add custom icon image (.png, .ico, .jpg, .svg)';
+  addBtn.textContent = '+';
+  addBtn.addEventListener('click', async () => {
+    const res = await window.mobaApi.customIcons.addFromDialog();
+    if (res?.ok && res.item) {
+      state.customIcons = res.icons;
+      closeIconPickerModal();
+      if (iconPickerCallback) iconPickerCallback(res.item.dataUrl);
+    }
+  });
+  els.customIconGrid.appendChild(addBtn);
+}
+
+function openIconPickerModal(currentIcon, onSelect, isFolderMode = false) {
+  iconPickerCallback = onSelect;
+  iconPickerFolderMode = Boolean(isFolderMode);
+  renderIconPickerGrid(currentIcon);
+  els.iconPickerModal.classList.remove('hidden');
+}
+
+function closeIconPickerModal() {
+  els.iconPickerModal.classList.add('hidden');
+}
+
+function updateJumpHostBadge() {
+  if (!els.jumphostCountBadge) return;
+  const count = state.editingJumpHosts.filter((h) => h.host && h.host.trim()).length;
+  els.jumphostCountBadge.textContent = count === 1
+    ? `1 hop (${state.editingJumpHosts.find((h) => h.host)?.host})`
+    : `${count} hops`;
+}
+
+function renderJumpHostRows() {
+  els.jumphostList.innerHTML = '';
+  if (state.editingJumpHosts.length === 0) {
+    state.editingJumpHosts.push({ host: '', username: 'root', port: 22, privateKeyPath: '' });
+  }
+  state.editingJumpHosts.forEach((hop, idx) => {
+    const row = document.createElement('div');
+    row.className = 'jumphost-row';
+    row.innerHTML = `
+      <div class="form-row">
+        <label>Gateway host</label>
+        <input class="jh-host" type="text" placeholder="10.251.100.40" />
+      </div>
+      <div class="form-row">
+        <label>Username</label>
+        <input class="jh-user" type="text" placeholder="root" />
+      </div>
+      <div class="form-row small">
+        <label>Port</label>
+        <input class="jh-port" type="number" min="1" max="65535" />
+      </div>
+      <div class="form-row">
+        <label>Use SSH key (optional)</label>
+        <div class="inline-picker">
+          <input class="jh-key" type="text" placeholder="id_ed25519" />
+          <button type="button" class="mini-btn jh-browse">...</button>
+        </div>
+      </div>
+      <button type="button" class="jh-del-btn" title="Remove jump host">-</button>
+    `;
+    const hostEl = row.querySelector('.jh-host');
+    const userEl = row.querySelector('.jh-user');
+    const portEl = row.querySelector('.jh-port');
+    const keyEl = row.querySelector('.jh-key');
+
+    hostEl.value = hop.host || '';
+    userEl.value = hop.username || 'root';
+    portEl.value = hop.port || 22;
+    keyEl.value = hop.privateKeyPath || '';
+
+    hostEl.addEventListener('input', () => { hop.host = hostEl.value.trim(); });
+    userEl.addEventListener('input', () => { hop.username = userEl.value.trim(); });
+    portEl.addEventListener('input', () => { hop.port = Number(portEl.value) || 22; });
+    keyEl.addEventListener('input', () => { hop.privateKeyPath = keyEl.value.trim(); });
+
+    row.querySelector('.jh-browse').addEventListener('click', async () => {
+      const picked = await window.mobaApi.dialog.pickFile({ title: 'Select Jump Host Private Key' });
+      if (picked) {
+        hop.privateKeyPath = picked;
+        keyEl.value = picked;
+      }
+    });
+    row.querySelector('.jh-del-btn').addEventListener('click', () => {
+      state.editingJumpHosts.splice(idx, 1);
+      renderJumpHostRows();
+    });
+    els.jumphostList.appendChild(row);
+  });
+}
+
+function openJumpHostsModal() {
+  renderJumpHostRows();
+  els.jumphostModal.classList.remove('hidden');
+}
+
+function closeJumpHostsModal() {
+  state.editingJumpHosts = state.editingJumpHosts.filter((h) => h.host && h.host.trim());
+  updateJumpHostBadge();
+  els.jumphostModal.classList.add('hidden');
+}
+
+function resolveDefaultSshLogin() {
+  const raw = (state.settings?.sshDefaultLogin || '').trim();
+  if (raw === '<Same as Windows login>') {
+    return state.settings?.osUsername || '';
+  }
+  return raw;
+}
+
+function applyGlobalUiSettings() {
+  if (state.settings?.sshRemoteMonitoring !== false) {
+    state.monitorDismissed = false;
+  }
+  const monBar = document.getElementById('remote-monitor-bar');
+  if (monBar) monBar.classList.toggle('hidden', state.settings?.sshRemoteMonitoring === false || Boolean(state.monitorDismissed));
+  state.followTerminalFolder = state.settings?.followFolder !== false;
+  if (els.chkSftpFollow) els.chkSftpFollow.checked = state.followTerminalFolder;
+  for (const tab of state.tabs) {
+    applyTerminalVisualOptions(tab);
+  }
+  const active = getTab(state.activeTabId);
+  const vtabSftp = document.getElementById('vtab-sftp');
+  const showSftp = shouldShowSftpTab(active);
+  if (vtabSftp) vtabSftp.classList.toggle('hidden', !showSftp);
+  if (!showSftp && document.getElementById('panel-sftp')?.classList.contains('active')) {
+    switchSidebarPanel('sessions');
+  }
+}
+
+function renderPresetsList() {
+  const container = document.getElementById('presets-list');
+  if (!container) return;
+  container.innerHTML = '';
+  const protos = [
+    { id: 'ssh', label: 'SSH session preset', ico: '&#128273;', color: '#facc15' },
+    { id: 'telnet', label: 'Telnet session preset', ico: '&gt;_', color: '#38bdf8' },
+    { id: 'sftp', label: 'SFTP session preset', ico: '&#128274;', color: '#4ade80' }
+  ];
+  for (const p of protos) {
+    const hasCustom = Boolean(state.presets?.[p.id]);
+    const row = document.createElement('div');
+    row.className = 'preset-row';
+    row.innerHTML = `
+      <div class="preset-row-left">
+        <span style="color:${p.color};width:18px;text-align:center">${p.ico}</span>
+        <span>${p.label}</span>
+        <span class="preset-badge ${hasCustom ? 'custom' : ''}">${hasCustom ? 'Custom' : 'Default'}</span>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button type="button" class="mini-btn btn-edit-preset">&#9998; Edit</button>
+        <button type="button" class="mini-btn btn-reset-preset" ${hasCustom ? '' : 'disabled'}>Reset</button>
+      </div>
+    `;
+    row.querySelector('.btn-edit-preset').addEventListener('click', () => {
+      openSessionModal(null, p.id, true);
+    });
+    row.querySelector('.btn-reset-preset').addEventListener('click', async () => {
+      state.presets = await window.mobaApi.presets.save(p.id, null);
+      renderPresetsList();
+    });
+    container.appendChild(row);
+  }
+}
+
+function openPresetsModal() {
+  renderPresetsList();
+  document.getElementById('presets-modal')?.classList.remove('hidden');
+}
+
+function closePresetsModal() {
+  document.getElementById('presets-modal')?.classList.add('hidden');
+}
+
+function syncSaveBookmarkDrawer() {
+  const card = document.getElementById('save-bookmark-card');
+  const body = document.getElementById('save-bookmark-body');
+  const sw = document.getElementById('save-bookmark-switch');
+  const titleEl = document.getElementById('save-bookmark-title');
+  const subEl = document.getElementById('save-bookmark-sub');
+  const chev = document.getElementById('save-bookmark-chevron');
+  const rowName = document.getElementById('bm-row-name');
+  const rowComments = document.getElementById('bm-row-comments');
+
+  if (state.editingPresetMode) {
+    els.fieldSave.checked = true;
+    els.fieldSave.disabled = true;
+    sw?.classList.add('hidden');
+    chev?.classList.add('hidden');
+    rowName?.classList.add('hidden');
+    rowComments?.classList.add('hidden');
+    if (titleEl) titleEl.textContent = 'Default bookmark settings (Preset)';
+    if (subEl) subEl.textContent = 'Default folder, icon, title lock & tab color for new sessions';
+    card?.classList.add('expanded');
+    body?.classList.remove('hidden');
+    return;
+  }
+
+  els.fieldSave.disabled = false;
+  sw?.classList.remove('hidden');
+  chev?.classList.remove('hidden');
+  rowName?.classList.remove('hidden');
+  rowComments?.classList.remove('hidden');
+  if (titleEl) titleEl.textContent = 'Save session to User sessions tree';
+  if (subEl) subEl.textContent = 'Set bookmark name, folder, icon, comments & tab color';
+
+  const expanded = Boolean(els.fieldSave.checked);
+  card?.classList.toggle('expanded', expanded);
+  body?.classList.toggle('hidden', !expanded);
+}
+
+function openSessionModal(existing = null, defaultType = 'ssh', isPresetMode = false) {
+  state.editingPresetMode = Boolean(isPresetMode);
+  els.modal.classList.remove('hidden');
+  const type = existing?.type || defaultType;
+  const preset = state.presets?.[type] || {};
+  const isEditingSaved = Boolean(existing?.id) && !isPresetMode;
+  const src = isPresetMode
+    ? preset
+    : isEditingSaved
+      ? existing
+      : { ...preset, ...(existing || {}) };
+
+  const titleEl = document.getElementById('modal-title');
+  if (titleEl) {
+    titleEl.textContent = isPresetMode
+      ? `Default preset — ${type.toUpperCase()} session settings`
+      : 'Session settings';
+  }
+  els.fieldHost.disabled = isPresetMode;
+  els.fieldHost.placeholder = isPresetMode ? '(Preset — set per session)' : '';
+
+  const folderDatalist = document.getElementById('existing-folders-datalist');
+  if (folderDatalist) {
+    folderDatalist.innerHTML = '';
+    for (const f of state.folders || []) {
+      if (!f) continue;
+      const opt = document.createElement('option');
+      opt.value = f;
+      folderDatalist.appendChild(opt);
+    }
+  }
+
+  els.fieldId.value = isPresetMode ? '' : (existing?.id || '');
+  els.fieldName.value = isPresetMode ? '' : (existing?.name || '');
+  els.fieldFolder.value = src?.folder ?? '';
+  els.fieldIcon.value = src?.icon || '';
+  els.fieldHost.value = isPresetMode ? '' : (existing?.host || '');
+  renderCredentialDropdown(src?.credentialId || '');
+  const defLogin = type === 'ssh' ? resolveDefaultSshLogin() : '';
+  els.fieldUsername.value = src?.username !== undefined ? src.username : defLogin;
+  els.fieldPassword.value = src?.password || '';
+  els.fieldKeypath.value = src?.privateKeyPath || '';
+  if (els.fieldBrowserType) {
+    const defBrowser = state.settings?.sshEnableBrowser === false ? 'none' : 'sftp';
+    els.fieldBrowserType.value = src?.browserType || defBrowser;
+  }
+  els.fieldStartupCmd.value = src?.startupCmd || '';
+  state.editingJumpHosts = Array.isArray(src?.jumpHosts)
+    ? src.jumpHosts.map((h) => ({ ...h }))
+    : [];
+  updateJumpHostBadge();
+  if (els.fieldProxyType) els.fieldProxyType.value = src?.proxy?.type || 'none';
+  if (els.fieldProxyHost) els.fieldProxyHost.value = src?.proxy?.host || '';
+  if (els.fieldProxyLogin) els.fieldProxyLogin.value = src?.proxy?.login || '';
+  if (els.fieldProxyPort) els.fieldProxyPort.value = src?.proxy?.port || 22;
+  if (els.fieldProxyPass) els.fieldProxyPass.value = src?.proxy?.password || '';
+  els.fieldShell.value = src?.shell || state.settings?.defaultShell || 'powershell.exe';
+  els.fieldCwd.value = src?.cwd || '';
+  if (els.fieldFont) els.fieldFont.value = src?.fontFamily || state.settings?.fontFamily || 'Consolas';
+  if (els.fieldFontsize) els.fieldFontsize.value = src?.fontSize || state.settings?.fontSize || 14;
+  populateSessionSchemeSelect(src?.colorScheme || 'Current global color theme');
+  state.editingSessionCustomColors = src?.customColors ? normalizePaletteObj(src.customColors) : null;
+  state.editingSessionCursorType = src?.cursorType || '';
+  state.editingSessionBoldAsBright = src?.boldAsBright;
+  if (els.fieldScrollback) els.fieldScrollback.value = src?.scrollback || state.settings?.scrollback || 5000;
+  if (els.fieldCursorBlink) {
+    els.fieldCursorBlink.checked = src?.cursorBlink !== undefined ? Boolean(src.cursorBlink) : Boolean(state.settings?.cursorBlink);
+  }
+  if (els.fieldComments) els.fieldComments.value = isPresetMode ? '' : (existing?.comments || '');
+  if (els.fieldLockTitle) els.fieldLockTitle.checked = Boolean(src?.lockTitle);
+  if (els.fieldUseTabColor) els.fieldUseTabColor.checked = Boolean(src?.useTabColor);
+  if (els.fieldTabColor) els.fieldTabColor.value = src?.tabColor || '#2563eb';
+  if (els.chkSpecifyUser) els.chkSpecifyUser.checked = src?.specifyUser !== undefined ? Boolean(src.specifyUser) : true;
+  if (els.chkCompression) els.chkCompression.checked = src?.compression !== undefined ? Boolean(src.compression) : Boolean(state.settings?.sshCompression);
+  if (els.chkFollowFolder) els.chkFollowFolder.checked = src?.followFolder !== undefined ? Boolean(src.followFolder) : (state.settings?.followFolder !== false);
+  if (els.chkSshKeepalive) els.chkSshKeepalive.checked = src?.sshKeepalive !== undefined ? Boolean(src.sshKeepalive) : (state.settings?.sshKeepalive !== false);
+
+  const shouldAutoExpandSave = isPresetMode || isEditingSaved || Boolean(existing?.folder) || Boolean(existing?._keepSaveChecked);
+  els.fieldSave.checked = shouldAutoExpandSave;
+  syncSaveBookmarkDrawer();
+
+  selectWizardType(type);
+  if (src?.port) els.fieldPort.value = src.port;
+  updateModalIconPreview();
+  selectWizardSubtab('advanced');
+}
+
+function closeSessionModal() {
+  state.editingPresetMode = false;
+  els.modal.classList.add('hidden');
+}
+
+// Passwords & Credentials Manager
+function renderCredentialDropdown(selectedId = '') {
+  if (!els.fieldCredential) return;
+  els.fieldCredential.innerHTML = '<option value=""></option>';
+  for (const c of state.credentials) {
+    if ((c.kind || 'credential') !== 'credential') continue;
+    const opt = document.createElement('option');
+    opt.value = c.id;
+    opt.textContent = `[${c.name}]`;
+    if (c.id === selectedId) opt.selected = true;
+    els.fieldCredential.appendChild(opt);
+  }
+}
+
+let pendingMasterCallback = null;
+let masterModalMode = 'unlock';
+
+function updateMasterStatusText() {
+  const el = document.getElementById('set-master-status');
+  if (!el) return;
+  if (state.credStatus?.hasMasterPassword) {
+    el.textContent = state.credStatus.unlocked
+      ? 'Master Password: Enabled (all session & vault passwords encrypted with your Master Password, unlocked).'
+      : 'Master Password: Enabled (all session & vault passwords encrypted with your Master Password, LOCKED).';
+  } else {
+    el.textContent = 'Master Password: Not set (passwords encrypted with portable AES-256-GCM; set Master Password for maximum security).';
+  }
+}
+
+function selectSettingsTab(target = 'general') {
+  document.querySelectorAll('#settings-modal [data-settings-tab]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.settingsTab === target);
+  });
+  document.querySelectorAll('#settings-modal .wiz-subpanel').forEach((p) => {
+    p.classList.toggle('active', p.id === `settings-panel-${target}`);
+  });
+}
+
+function populateSchemeDropdownElement(selectEl, selectedValue = 'Current global color theme') {
+  if (!selectEl) return;
+  const fixedNames = [
+    'Current global color theme',
+    ...Object.keys(BUILTIN_COLOR_SCHEMES),
+    'Custom color theme'
+  ];
+  const customNames = Object.keys(state.settings?.customColorThemes || {})
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  const all = [...fixedNames, ...customNames];
+  selectEl.innerHTML = '';
+  for (const name of all) {
+    const opt = document.createElement('option');
+    opt.value = name;
+    opt.textContent = name;
+    selectEl.appendChild(opt);
+  }
+  const normalizedSelected = (!selectedValue || selectedValue === 'dark')
+    ? 'Current global color theme'
+    : selectedValue;
+  if (all.includes(normalizedSelected)) {
+    selectEl.value = normalizedSelected;
+  } else {
+    selectEl.value = 'Current global color theme';
+  }
+}
+
+function populateSessionSchemeSelect(selectedValue = 'Current global color theme') {
+  populateSchemeDropdownElement(els.fieldScheme, selectedValue);
+}
+
+// Terminal Colors Selection Modal state & controller (TFormColorsSelector)
+const termColorsUiState = {
+  mode: 'global', // 'global' | 'session'
+  baselineGlobalColors: null,
+  workingColors: null,
+  ansiSwatches: {}
+};
+
+function ensureAnsiSwatchesRendered() {
+  const strip = document.getElementById('tc-ansi-strip');
+  if (!strip || strip.children.length === 16) return;
+  strip.innerHTML = '';
+  const ansiKeys = MXTCOLOR_KEYS.slice(0, 16);
+  for (const key of ansiKeys) {
+    const label = document.createElement('label');
+    label.className = 'tc-ansi-item';
+    label.dataset.mobaHint = key;
+
+    const inp = document.createElement('input');
+    inp.type = 'color';
+    inp.className = 'tc-native-color';
+    inp.dataset.colorKey = key;
+
+    const sw = document.createElement('span');
+    sw.className = 'tc-swatch';
+
+    inp.addEventListener('input', () => {
+      handleIndividualColorPick(key, inp.value);
+    });
+
+    label.appendChild(inp);
+    label.appendChild(sw);
+    strip.appendChild(label);
+    termColorsUiState.ansiSwatches[key] = { inp, sw };
+  }
+}
+
+function syncTermColorsSwatches() {
+  const c = termColorsUiState.workingColors || DEFAULT_TERMINAL_COLORS;
+  const bgInp = document.getElementById('tc-col-bg');
+  const bgSw = document.getElementById('tc-swatch-bg');
+  const fgInp = document.getElementById('tc-col-fg');
+  const fgSw = document.getElementById('tc-swatch-fg');
+  const curInp = document.getElementById('tc-col-cursor');
+  const curSw = document.getElementById('tc-swatch-cursor');
+
+  if (bgInp) bgInp.value = c.BackgroundColour;
+  if (bgSw) bgSw.style.backgroundColor = c.BackgroundColour;
+  if (fgInp) fgInp.value = c.ForegroundColour;
+  if (fgSw) fgSw.style.backgroundColor = c.ForegroundColour;
+  if (curInp) curInp.value = c.CursorColour;
+  if (curSw) curSw.style.backgroundColor = c.CursorColour;
+
+  for (const key of MXTCOLOR_KEYS.slice(0, 16)) {
+    const ref = termColorsUiState.ansiSwatches[key];
+    if (ref) {
+      ref.inp.value = c[key];
+      ref.sw.style.backgroundColor = c[key];
+    }
+  }
+}
+
+function findMatchingNamedScheme(pal) {
+  for (const [name, schemePal] of Object.entries(BUILTIN_COLOR_SCHEMES)) {
+    if (palettesEqual(pal, schemePal)) return name;
+  }
+  const customs = state.settings?.customColorThemes || {};
+  for (const [name, schemePal] of Object.entries(customs)) {
+    if (palettesEqual(pal, schemePal)) return name;
+  }
+  return null;
+}
+
+function updateTermColorsThemeButtons() {
+  const sel = document.getElementById('tc-scheme-select');
+  const btnRename = document.getElementById('btn-tc-rename-theme');
+  const btnDel = document.getElementById('btn-tc-del-theme');
+  if (!sel || !btnRename || !btnDel) return;
+
+  const val = sel.value;
+  const customs = state.settings?.customColorThemes || {};
+  const isSavedCustom = Boolean(customs[val]);
+
+  if (val === 'Custom color theme') {
+    btnRename.disabled = false;
+    btnDel.disabled = true;
+  } else if (val === 'Current global color theme') {
+    const matchesKnown = Boolean(findMatchingNamedScheme(termColorsUiState.workingColors));
+    btnRename.disabled = matchesKnown;
+    btnDel.disabled = true;
+  } else if (isSavedCustom) {
+    btnRename.disabled = false;
+    btnDel.disabled = false;
+  } else {
+    btnRename.disabled = true;
+    btnDel.disabled = true;
+  }
+}
+
+function handleIndividualColorPick(key, hexVal) {
+  if (!termColorsUiState.workingColors) return;
+  termColorsUiState.workingColors[key] = normalizeHexColor(hexVal, termColorsUiState.workingColors[key]);
+  syncTermColorsSwatches();
+
+  const sel = document.getElementById('tc-scheme-select');
+  if (sel) {
+    const match = findMatchingNamedScheme(termColorsUiState.workingColors);
+    sel.value = match || 'Custom color theme';
+  }
+  updateTermColorsThemeButtons();
+}
+
+function openTermColorsModal(mode = 'global') {
+  ensureAnsiSwatchesRendered();
+  termColorsUiState.mode = mode;
+
+  const globalSnap = normalizePaletteObj(state.stagedTerminalColors || state.settings?.terminalColors || DEFAULT_TERMINAL_COLORS);
+  termColorsUiState.baselineGlobalColors = { ...globalSnap };
+
+  const savedGlobalScheme = state.stagedColorScheme || state.settings?.colorScheme || '';
+  let initialScheme = (savedGlobalScheme && savedGlobalScheme !== 'dark')
+    ? savedGlobalScheme
+    : (findMatchingNamedScheme(globalSnap) || 'Dark background / Light text');
+  let startColors = { ...globalSnap };
+  let startCursorType = state.stagedCursorType || state.settings?.cursorType || 'block';
+  let startBold = state.stagedBoldAsBright !== undefined
+    ? Boolean(state.stagedBoldAsBright)
+    : (state.settings?.boldAsBright !== false);
+
+  if (mode === 'session') {
+    const sessScheme = els.fieldScheme?.value || 'Current global color theme';
+    initialScheme = sessScheme;
+    if (state.editingSessionCustomColors) {
+      startColors = { ...state.editingSessionCustomColors };
+    } else if (BUILTIN_COLOR_SCHEMES[sessScheme]) {
+      startColors = normalizePaletteObj(BUILTIN_COLOR_SCHEMES[sessScheme]);
+    } else if (state.settings?.customColorThemes?.[sessScheme]) {
+      startColors = normalizePaletteObj(state.settings.customColorThemes[sessScheme]);
+    }
+    if (state.editingSessionCursorType) {
+      startCursorType = state.editingSessionCursorType;
+    } else if (els.fieldCursorBlink) {
+      startCursorType = els.fieldCursorBlink.checked ? 'blinking_block' : 'block';
+    }
+    if (state.editingSessionBoldAsBright !== undefined) {
+      startBold = Boolean(state.editingSessionBoldAsBright);
+    }
+  }
+
+  termColorsUiState.workingColors = { ...startColors };
+  const sel = document.getElementById('tc-scheme-select');
+  populateSchemeDropdownElement(sel, initialScheme);
+
+  const curSel = document.getElementById('tc-cursor-type');
+  if (curSel) curSel.value = startCursorType;
+
+  const boldChk = document.getElementById('tc-bold-bright');
+  if (boldChk) boldChk.checked = startBold;
+
+  syncTermColorsSwatches();
+  updateTermColorsThemeButtons();
+  hideMobaHintPopup();
+  document.getElementById('term-colors-modal')?.classList.remove('hidden');
+}
+
+function closeTermColorsModal() {
+  hideMobaHintPopup();
+  document.getElementById('term-colors-modal')?.classList.add('hidden');
+}
+
+let lastSyncedHomeForLog = '';
+
+function maybeSyncLogDirWithHome(nextHomeDir) {
+  const cleanHome = String(nextHomeDir || '').trim().replace(/[\\/]+$/, '');
+  const logInp = document.getElementById('set-log-dir');
+  if (!cleanHome || !logInp) return;
+  const curLog = logInp.value.trim();
+  const prevDefault = lastSyncedHomeForLog ? `${lastSyncedHomeForLog}\\NovaX_Logs` : '';
+  if (!curLog || (prevDefault && curLog.toLowerCase() === prevDefault.toLowerCase())) {
+    logInp.value = `${cleanHome}\\NovaX_Logs`;
+  }
+  lastSyncedHomeForLog = cleanHome;
+}
+
+function openSettingsModal() {
+  const s = state.settings || {};
+  state.stagedTerminalColors = normalizePaletteObj(s.terminalColors || DEFAULT_TERMINAL_COLORS);
+  state.stagedCursorType = s.cursorType || 'block';
+  state.stagedBoldAsBright = s.boldAsBright !== false;
+  state.stagedColorScheme = s.colorScheme || 'Dark background / Light text';
+  lastSyncedHomeForLog = String(s.terminalHomeDir || '').trim().replace(/[\\/]+$/, '');
+  const setHomeDir = document.getElementById('set-home-dir');
+  const setTextEditor = document.getElementById('set-text-editor');
+  const setShell = document.getElementById('set-default-shell');
+  const setSyntax = document.getElementById('set-syntax-highlight');
+  const setPasteRight = document.getElementById('set-paste-rightclick');
+  const setPasteWarn = document.getElementById('set-paste-warn-multiline');
+  const setClosePrompt = document.getElementById('set-close-prompt');
+  const setLogEnabled = document.getElementById('set-log-enabled');
+  const setLogDir = document.getElementById('set-log-dir');
+  const setLogFile = document.getElementById('set-log-filename');
+  const setLogType = document.getElementById('set-log-type');
+  const setBksp = document.getElementById('set-backspace-ctrlh');
+  const setWinPath = document.getElementById('set-use-win-path');
+  const setPromptType = document.getElementById('set-prompt-type');
+  const setSshBrowser = document.getElementById('set-ssh-enable-browser');
+  const setSshAutoSwitch = document.getElementById('set-ssh-auto-switch-browser');
+  const setSshMon = document.getElementById('set-ssh-remote-monitoring');
+  const setSshDates = document.getElementById('set-ssh-preserve-dates');
+  const setFollow = document.getElementById('set-follow-folder');
+  const setSshLogin = document.getElementById('set-ssh-default-login');
+  const setSshComp = document.getElementById('set-ssh-compression');
+  const setSshKeepalive = document.getElementById('set-ssh-keepalive');
+  const setSshBanner = document.getElementById('set-ssh-banner');
+  if (setHomeDir) setHomeDir.value = s.terminalHomeDir || '';
+  if (setTextEditor) setTextEditor.value = s.defaultTextEditor || '<NovaX Text Editor>';
+  if (setShell) setShell.value = s.defaultShell || 'powershell.exe';
+  if (setSyntax) setSyntax.value = s.syntaxHighlight || 'standard';
+  if (setPasteRight) setPasteRight.checked = s.pasteRightClick !== false;
+  if (setPasteWarn) setPasteWarn.checked = s.pasteWarnMultiline !== false;
+  if (setClosePrompt) setClosePrompt.checked = Boolean(s.closePrompt);
+  if (setLogEnabled) setLogEnabled.checked = s.logTerminalOutput !== false;
+  if (setLogDir) setLogDir.value = s.logDirectory || (s.terminalHomeDir ? `${String(s.terminalHomeDir).replace(/[\\/]+$/, '')}\\NovaX_Logs` : '');
+  if (setLogFile) setLogFile.value = s.logFilename || '<default>';
+  if (setLogType) setLogType.value = s.logType || 'printable';
+  if (setBksp) setBksp.checked = Boolean(s.backspaceCtrlH);
+  if (setWinPath) setWinPath.checked = s.useWindowsPath !== false;
+  if (setPromptType) {
+    setPromptType.value = s.promptType === 'classic' ? 'standard' : (s.promptType || 'modern');
+  }
+  if (setSshBrowser) setSshBrowser.checked = s.sshEnableBrowser !== false;
+  if (setSshAutoSwitch) setSshAutoSwitch.checked = s.sshAutoSwitchBrowser !== false;
+  if (setSshMon) setSshMon.checked = s.sshRemoteMonitoring !== false;
+  if (setSshDates) setSshDates.checked = s.sshPreserveDates !== false;
+  if (setFollow) setFollow.checked = s.followFolder !== false;
+  if (setSshLogin) setSshLogin.value = s.sshDefaultLogin || '';
+  if (setSshComp) setSshComp.checked = Boolean(s.sshCompression);
+  if (setSshKeepalive) setSshKeepalive.checked = s.sshKeepalive !== false;
+  if (setSshBanner) setSshBanner.checked = s.sshDisplayBanner !== false;
+  document.getElementById('term-drawer-pastewarn')?.classList.add('hidden');
+  document.getElementById('btn-term-paste-warn')?.classList.remove('active');
+  updateMasterStatusText();
+  selectSettingsTab('general');
+  els.settingsModal?.classList.remove('hidden');
+}
+
+function hideMobaHintPopup() {
+  document.getElementById('moba-hint-popup')?.classList.add('hidden');
+}
+
+function closeSettingsModal() {
+  document.getElementById('log-filename-tooltip')?.classList.add('hidden');
+  hideMobaHintPopup();
+  els.settingsModal?.classList.add('hidden');
+}
+
+function openMasterPassModal(mode = 'unlock', onSuccess = null) {
+  masterModalMode = mode;
+  pendingMasterCallback = onSuccess;
+  const titleEl = document.getElementById('master-pass-title');
+  const descEl = document.getElementById('master-pass-desc');
+  const curRow = document.getElementById('master-current-row');
+  const curInput = document.getElementById('master-current-input');
+  const newLabel = document.getElementById('master-new-label');
+  const newInput = document.getElementById('master-new-input');
+  const confRow = document.getElementById('master-confirm-row');
+  const confInput = document.getElementById('master-confirm-input');
+  const errEl = document.getElementById('master-pass-error');
+  const remBtn = document.getElementById('btn-master-remove');
+
+  if (curInput) curInput.value = '';
+  if (newInput) newInput.value = '';
+  if (confInput) confInput.value = '';
+  if (errEl) errEl.textContent = '';
+
+  const hasMp = Boolean(state.credStatus?.hasMasterPassword);
+  if (mode === 'unlock') {
+    if (titleEl) titleEl.textContent = 'Unlock Credentials';
+    if (descEl) descEl.textContent = 'Enter your Master Password to decrypt saved passwords and credentials.';
+    curRow?.classList.add('hidden');
+    if (newLabel) newLabel.textContent = 'Master Password';
+    confRow?.classList.add('hidden');
+    remBtn?.classList.add('hidden');
+  } else {
+    if (titleEl) titleEl.textContent = hasMp ? 'Change / Remove Master Password' : 'Set Master Password';
+    if (descEl) descEl.textContent = hasMp
+      ? 'Credentials are encrypted with AES-256-GCM. Enter current password to change or remove it.'
+      : 'Set a Master Password to encrypt saved passwords & credentials with AES-256-GCM.';
+    curRow?.classList.toggle('hidden', !hasMp);
+    if (newLabel) newLabel.textContent = hasMp ? 'New Master Password' : 'Master Password';
+    confRow?.classList.remove('hidden');
+    remBtn?.classList.toggle('hidden', !hasMp);
+  }
+  els.masterPassModal?.classList.remove('hidden');
+  (mode === 'configure' && hasMp ? curInput : newInput)?.focus();
+}
+
+function closeMasterPassModal() {
+  els.masterPassModal?.classList.add('hidden');
+  pendingMasterCallback = null;
+}
+
+async function openCredentialsModal(kind = 'credential') {
+  state.credStatus = await window.mobaApi.credentials.status();
+  if (state.credStatus.hasMasterPassword && !state.credStatus.unlocked) {
+    openMasterPassModal('unlock', () => openCredentialsModal(kind));
+    return;
+  }
+  state.credActiveKind = kind;
+  state.credentials = await window.mobaApi.credentials.list();
+  const mode = state.settings?.savePasswordsMode || 'ask';
+  document.querySelectorAll('input[name="save-pw-mode"]').forEach((r) => {
+    r.checked = r.value === mode;
+  });
+  const chkPass = document.getElementById('chk-save-passphrases');
+  if (chkPass) chkPass.checked = Boolean(state.settings?.savePassphrases);
+  document.querySelectorAll('.cred-tab-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.credKind === state.credActiveKind);
+  });
+  els.credInlineForm.classList.add('hidden');
+  renderCredentialsTable();
+  els.credentialsModal.classList.remove('hidden');
+}
+
+function closeCredentialsModal() {
+  els.credentialsModal.classList.add('hidden');
+  renderCredentialDropdown(els.fieldCredential?.value || '');
+}
+
+function renderCredentialsTable() {
+  const isPwTab = state.credActiveKind === 'password';
+  const thead = document.getElementById('cred-thead');
+  if (thead) {
+    thead.innerHTML = isPwTab
+      ? '<tr><th>Protocol</th><th>Username</th><th>Servername</th><th>Password</th></tr>'
+      : '<tr><th>Name</th><th>Username</th><th>Password</th></tr>';
+  }
+  document.getElementById('btn-cred-new')?.classList.toggle('hidden', isPwTab);
+  document.getElementById('btn-cred-edit')?.classList.toggle('hidden', isPwTab);
+
+  const rows = state.credentials.filter((c) => (c.kind || 'credential') === state.credActiveKind);
+  els.credTbody.innerHTML = '';
+  for (const c of rows) {
+    const tr = document.createElement('tr');
+    tr.className = c.id === state.selectedCredId ? 'selected' : '';
+    const passDisplay = state.credShowPasswords
+      ? (c.password || '(empty)')
+      : (c.password ? '••••••••••••' : '(none)');
+    if (isPwTab) {
+      const protoLabel = (c.protocol || 'ssh') === 'ssh' ? '' : `${c.protocol || 'ssh'}:`;
+      tr.innerHTML = `
+        <td><span class="key-badge" style="margin-right:6px">&#128273;</span><span class="cred-proto-cell"></span></td>
+        <td class="cred-user-cell"></td>
+        <td class="cred-server-cell"></td>
+        <td class="cred-pass-cell"><code></code></td>
+      `;
+      tr.querySelector('.cred-proto-cell').textContent = protoLabel;
+      tr.querySelector('.cred-user-cell').textContent = c.username || '';
+      tr.querySelector('.cred-server-cell').textContent = c.servername || c.name || '';
+      tr.querySelector('code').textContent = passDisplay;
+    } else {
+      tr.innerHTML = `
+        <td><span class="key-badge" style="margin-right:6px">&#128273;</span><strong></strong></td>
+        <td class="cred-user-cell"></td>
+        <td class="cred-pass-cell"><code></code></td>
+      `;
+      tr.querySelector('strong').textContent = c.name;
+      tr.querySelector('.cred-user-cell').textContent = c.username;
+      tr.querySelector('code').textContent = passDisplay;
+      tr.addEventListener('dblclick', () => showCredInlineForm(c));
+    }
+    tr.addEventListener('click', () => {
+      state.selectedCredId = c.id;
+      renderCredentialsTable();
+    });
+    els.credTbody.appendChild(tr);
+  }
+}
+
+function askSavePasswordDialog(protocol, username, servername) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById('ask-save-pw-modal');
+    const msg = document.getElementById('ask-pw-message');
+    const btnYes = document.getElementById('btn-ask-pw-yes');
+    const btnNo = document.getElementById('btn-ask-pw-no');
+    const btnNever = document.getElementById('btn-ask-pw-never');
+    const btnClose = document.getElementById('btn-ask-pw-close');
+    if (!modal) return resolve('no');
+
+    msg.textContent = `Do you want to save the password for ${username}@${servername} (${protocol})?`;
+    modal.classList.remove('hidden');
+
+    const cleanup = (choice) => {
+      modal.classList.add('hidden');
+      btnYes.removeEventListener('click', onYes);
+      btnNo.removeEventListener('click', onNo);
+      btnNever.removeEventListener('click', onNever);
+      btnClose.removeEventListener('click', onNo);
+      resolve(choice);
+    };
+    const onYes = () => cleanup('yes');
+    const onNo = () => cleanup('no');
+    const onNever = () => cleanup('never');
+
+    btnYes.addEventListener('click', onYes);
+    btnNo.addEventListener('click', onNo);
+    btnNever.addEventListener('click', onNever);
+    btnClose.addEventListener('click', onNo);
+  });
+}
+
+async function maybeSaveSessionPassword(cfg) {
+  if (!cfg || !cfg.password || cfg.credentialId || !cfg.host) return;
+  const mode = state.settings?.savePasswordsMode || 'ask';
+  if (mode === 'never') return;
+  if (state.credStatus?.hasMasterPassword && !state.credStatus?.unlocked) return;
+
+  const proto = cfg.type || 'ssh';
+  const user = cfg.username || 'root';
+  const host = cfg.host;
+  const existing = (state.credentials || []).find((c) =>
+    c.kind === 'password'
+    && (c.protocol || 'ssh') === proto
+    && c.username === user
+    && c.servername === host
+  );
+  if (existing && existing.password === cfg.password) return;
+
+  if (mode === 'ask') {
+    const choice = await askSavePasswordDialog(proto, user, host);
+    if (choice === 'never') {
+      state.settings = await window.mobaApi.settings.save({ ...state.settings, savePasswordsMode: 'never' });
+      return;
+    }
+    if (choice !== 'yes') return;
+  }
+
+  state.credentials = await window.mobaApi.credentials.save({
+    id: existing?.id || `pw-${Date.now()}`,
+    kind: 'password',
+    protocol: proto,
+    name: `${user}@${host}`,
+    username: user,
+    servername: host,
+    password: cfg.password
+  });
+}
+
+function showCredInlineForm(existing = null) {
+  els.credEditId.value = existing?.id || '';
+  els.credEditName.value = existing?.name || '';
+  els.credEditUser.value = existing?.username || '';
+  els.credEditPass.value = existing?.password || '';
+  els.credInlineForm.classList.remove('hidden');
+  els.credEditName.focus();
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function joinTargetPath(basePath, childName) {
+  if (basePath.includes('\\') || /^[A-Za-z]:/.test(basePath)) {
+    return basePath.endsWith('\\') ? `${basePath}${childName}` : `${basePath}\\${childName}`;
+  }
+  return basePath === '/' ? `/${childName}` : `${basePath}/${childName}`;
+}
+
+function getParentPath(currentPath) {
+  if (!currentPath) return '/';
+  if (currentPath.includes('\\') || /^[A-Za-z]:/.test(currentPath)) {
+    const clean = currentPath.replace(/\\+$/, '');
+    const parts = clean.split('\\');
+    if (parts.length <= 1) return `${parts[0]}\\`;
+    parts.pop();
+    return parts.length === 1 ? `${parts[0]}\\` : parts.join('\\');
+  }
+  const parent = currentPath.split('/').slice(0, -1).join('/');
+  return parent || '/';
+}
+
+function renderSftpEntries() {
+  const filter = (els.sftpFilterInput?.value || '').trim().toLowerCase();
+  const active = getTab(state.activeTabId);
+  if (!active) return;
+
+  const filtered = state.sftpEntries.filter((item) =>
+    item.name.toLowerCase().includes(filter)
+  );
+
+  els.sftpStatus.textContent = `${filtered.length} items (${state.sftpMode === 'sftp' ? 'SSH SFTP' : 'Local Disk'})`;
+  els.sftpList.innerHTML = '';
+
+  for (const item of filtered) {
+    const row = document.createElement('div');
+    row.className = 'sftp-row';
+    const icon = item.isDir ? '&#128193;' : '&#128196;';
+    row.innerHTML = `
+      <span class="sftp-name ${item.isDir ? 'dir' : ''}"></span>
+      <span class="sftp-size">${item.isDir ? 'DIR' : formatSize(item.size)}</span>
+      ${!item.isDir ? '<button class="icon-action btn-edit-file" title="Edit file">Edit</button>' : ''}
+      <button class="icon-action btn-ren" title="Rename">Ren</button>
+      <button class="icon-action btn-dl" title="${item.isDir ? 'Open Folder' : 'Download / Save As'}">${item.isDir ? '&gt;' : 'DL'}</button>
+      <button class="icon-action btn-rm" title="Delete">x</button>
+    `;
+    row.querySelector('.sftp-name').innerHTML = `${icon} `;
+    row.querySelector('.sftp-name').appendChild(document.createTextNode(item.name));
+
+    const fullPath = joinTargetPath(state.sftpPath, item.name);
+
+    const handleRenameItem = async () => {
+      const nextName = await askInputModal({
+        title: `Rename ${item.isDir ? 'folder' : 'file'}`,
+        label: 'New name:',
+        defaultValue: item.name
+      });
+      if (!nextName || nextName === item.name) return;
+      try {
+        const destPath = joinTargetPath(state.sftpPath, nextName);
+        await window.mobaApi.sftp.rename(active.id, fullPath, destPath);
+        refreshSftpPanel(state.sftpPath);
+      } catch (err) {
+        els.sftpStatus.textContent = `Rename failed: ${err.message}`;
+      }
+    };
+
+    row.addEventListener('dblclick', () => {
+      if (item.isDir) refreshSftpPanel(fullPath);
+      else openFileInEditor(fullPath);
+    });
+
+    row.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const menuItems = [];
+      if (item.isDir) {
+        menuItems.push({
+          icon: '<span style="color:#facc15">&#128193;</span>',
+          label: 'Open folder',
+          onClick: () => refreshSftpPanel(fullPath)
+        });
+      } else {
+        menuItems.push({
+          icon: '<span style="color:#60a5fa">&#128221;</span>',
+          label: 'Edit file',
+          onClick: () => openFileInEditor(fullPath)
+        });
+        menuItems.push({
+          icon: '<span style="color:#4ade80">&#128229;</span>',
+          label: 'Download file...',
+          onClick: () => window.mobaApi.sftp.download(active.id, fullPath, item.name)
+        });
+      }
+      menuItems.push({ sep: true });
+      menuItems.push({
+        icon: '<span style="color:#93c5fd">&#9998;</span>',
+        label: 'Rename...',
+        onClick: handleRenameItem
+      });
+      menuItems.push({
+        icon: '<span style="color:#f87171">&#128465;</span>',
+        label: 'Delete',
+        onClick: async () => {
+          await window.mobaApi.sftp.delete(active.id, fullPath, item.isDir);
+          refreshSftpPanel(state.sftpPath);
+        }
+      });
+      showContextMenu(e.clientX, e.clientY, menuItems);
+    });
+
+    const editBtn = row.querySelector('.btn-edit-file');
+    if (editBtn) {
+      editBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openFileInEditor(fullPath);
+      });
+    }
+
+    row.querySelector('.btn-ren').addEventListener('click', (e) => {
+      e.stopPropagation();
+      handleRenameItem();
+    });
+
+    row.querySelector('.btn-dl').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (item.isDir) refreshSftpPanel(fullPath);
+      else window.mobaApi.sftp.download(active.id, fullPath, item.name);
+    });
+
+    row.querySelector('.btn-rm').addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await window.mobaApi.sftp.delete(active.id, fullPath, item.isDir);
+      refreshSftpPanel(state.sftpPath);
+    });
+
+    els.sftpList.appendChild(row);
+  }
+}
+
+async function refreshSftpPanel(targetPath) {
+  const active = getTab(state.activeTabId);
+  if (!active) {
+    els.sftpEmpty.classList.remove('hidden');
+    els.sftpBrowser.classList.add('hidden');
+    return;
+  }
+
+  if (active.browserType === 'none' || (active.type === 'ssh' && active.status !== 'connected')) {
+    els.sftpEmpty.classList.remove('hidden');
+    els.sftpBrowser.classList.add('hidden');
+    return;
+  }
+
+  els.sftpEmpty.classList.add('hidden');
+  els.sftpBrowser.classList.remove('hidden');
+  els.sftpStatus.textContent = 'Loading directory...';
+
+  const pathToLoad = targetPath || active.sftpPath || state.sftpPath || '.';
+  try {
+    const res = await window.mobaApi.sftp.list(active.id, pathToLoad);
+    state.sftpPath = res.path;
+    active.sftpPath = res.path;
+    state.sftpEntries = res.entries || [];
+    state.sftpMode = res.mode || (active.type === 'ssh' ? 'sftp' : 'local');
+
+    els.sftpPathInput.value = res.path;
+    els.sftpModeBadge.textContent = state.sftpMode === 'sftp' ? 'SFTP' : 'LOCAL';
+    els.sftpModeBadge.classList.toggle('local', state.sftpMode !== 'sftp');
+    renderSftpEntries();
+  } catch (err) {
+    els.sftpStatus.textContent = err.message;
+  }
+}
+
+async function openFileInEditor(remotePath, isNewFile = false) {
+  const active = getTab(state.activeTabId);
+  if (!active) return;
+
+  const customEditor = (state.settings?.defaultTextEditor || '').trim();
+  const useExternal = customEditor && customEditor !== '<NovaX Text Editor>' && customEditor !== '<MobaTextEditor>';
+  if (useExternal) {
+    try {
+      els.sftpStatus.textContent = 'Opening in external text editor...';
+      const res = await window.mobaApi.sftp.editExternal(active.id, remotePath, isNewFile, customEditor);
+      if (res?.ok) {
+        els.sftpStatus.textContent = res.mode === 'remote-sync'
+          ? 'Opened in external editor (saving auto-uploads back to server)'
+          : 'Opened in external editor';
+        if (isNewFile) refreshSftpPanel(state.sftpPath);
+        return;
+      }
+    } catch (err) {
+      els.sftpStatus.textContent = `External editor failed (${err.message}); falling back to built-in editor.`;
+    }
+  }
+
+  state.editorFilePath = remotePath;
+  els.editorFilepath.textContent = remotePath;
+  els.editorStatus.textContent = isNewFile ? 'New File (Unsaved)' : 'Loading...';
+  els.editorTextarea.value = '';
+  els.editorModal.classList.remove('hidden');
+
+  if (isNewFile) {
+    els.editorTextarea.focus();
+    return;
+  }
+
+  try {
+    const res = await window.mobaApi.sftp.readFile(active.id, remotePath);
+    els.editorTextarea.value = res.content || '';
+    els.editorStatus.textContent = `${(res.content || '').length} bytes • UTF-8`;
+    els.editorTextarea.focus();
+  } catch (err) {
+    els.editorStatus.textContent = `Error: ${err.message}`;
+  }
+}
+
+async function saveEditorFile() {
+  const active = getTab(state.activeTabId);
+  if (!active || !state.editorFilePath) return;
+  els.editorStatus.textContent = 'Saving...';
+  try {
+    await window.mobaApi.sftp.writeFile(active.id, state.editorFilePath, els.editorTextarea.value);
+    els.editorStatus.textContent = 'Saved successfully ✓';
+    refreshSftpPanel(state.sftpPath);
+  } catch (err) {
+    els.editorStatus.textContent = `Save failed: ${err.message}`;
+  }
+}
+
+function closeEditorModal() {
+  els.editorModal.classList.add('hidden');
+  state.editorFilePath = null;
+}
+
+const DISTRO_SVGS = {
+  ubuntu: '<svg viewBox="0 0 16 16" width="12" height="12"><circle cx="8" cy="8" r="6.5" fill="#ea580c"/><circle cx="8" cy="8" r="2.8" fill="none" stroke="#fff" stroke-width="1.4"/><circle cx="8" cy="3.2" r="1.1" fill="#fff"/><circle cx="3.9" cy="10.4" r="1.1" fill="#fff"/><circle cx="12.1" cy="10.4" r="1.1" fill="#fff"/></svg>',
+  debian: '<svg viewBox="0 0 16 16" width="12" height="12"><circle cx="8" cy="8" r="6.5" fill="#be123c"/><path d="M8 4.2a3.6 3.6 0 1 1-2.8 5.8" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  redhat: '<svg viewBox="0 0 16 16" width="12" height="12"><ellipse cx="8" cy="10.5" rx="6.2" ry="2.4" fill="#dc2626"/><path d="M4.5 9.8c.8-3.6 6.2-3.6 7 0" fill="#ef4444"/></svg>',
+  suse: '<svg viewBox="0 0 16 16" width="12" height="12"><circle cx="8" cy="8" r="6.5" fill="#16a34a"/><path d="M4.5 9.5c1.5-3 5-3 7-.5" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  raspberry: '<svg viewBox="0 0 16 16" width="12" height="12"><circle cx="8" cy="9.2" r="4.6" fill="#e11d48"/><path d="M6 4.2c1-1.5 3-1.5 4 0" stroke="#22c55e" stroke-width="1.6" fill="none"/></svg>',
+  alpine: '<svg viewBox="0 0 16 16" width="12" height="12"><polygon points="8,2.5 14,12.5 2,12.5" fill="#0284c7"/><polygon points="8,5.5 11.2,11 4.8,11" fill="#e0f2fe"/></svg>',
+  windows: '<svg viewBox="0 0 16 16" width="12" height="12"><rect x="2" y="2" width="5.4" height="5.4" fill="#38bdf8"/><rect x="8.6" y="2" width="5.4" height="5.4" fill="#38bdf8"/><rect x="2" y="8.6" width="5.4" height="5.4" fill="#38bdf8"/><rect x="8.6" y="8.6" width="5.4" height="5.4" fill="#38bdf8"/></svg>',
+  linux: '<svg viewBox="0 0 16 16" width="12" height="12"><ellipse cx="8" cy="8.5" rx="4.8" ry="5.6" fill="#18181b" stroke="#e4e4e7" stroke-width="1"/><ellipse cx="8" cy="9.4" rx="2.7" ry="3.6" fill="#fafafa"/><polygon points="6.7,6 9.3,6 8,7.8" fill="#f59e0b"/></svg>'
+};
+
+const HDD_PLATTER_SVG = `<svg class="mon-ico" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+  <rect x="2" y="1.5" width="12" height="13" rx="1.6" fill="#94a3b8" stroke="#cbd5e1" stroke-width="0.8"/>
+  <circle cx="8" cy="7" r="3.8" fill="#334155"/>
+  <circle cx="8" cy="7" r="1.2" fill="#cbd5e1"/>
+  <rect x="4" y="12" width="8" height="1.2" rx="0.5" fill="#1e293b"/>
+</svg>`;
+
+function getActiveCpuHistory() {
+  const active = getTab(state.activeTabId);
+  if (active) {
+    if (!Array.isArray(active.cpuHistory)) {
+      active.cpuHistory = new Array(22).fill(0);
+    }
+    return active.cpuHistory;
+  }
+  if (!Array.isArray(state.localCpuHistory)) {
+    state.localCpuHistory = new Array(22).fill(0);
+  }
+  return state.localCpuHistory;
+}
+
+function drawCpuSparkline() {
+  const canvas = els.monCpuSpark;
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, w, h);
+
+  const hist = getActiveCpuHistory();
+  if (!hist.length) return;
+
+  // Fill subtle area under green curve (authentic MobaXterm ImRICPU graph)
+  ctx.beginPath();
+  hist.forEach((val, idx) => {
+    const x = (idx / Math.max(1, hist.length - 1)) * (w - 1);
+    const y = h - 1.5 - (Math.min(100, Math.max(0, val)) / 100) * (h - 4);
+    if (idx === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.lineTo(w - 1, h);
+  ctx.lineTo(0, h);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(34, 197, 94, 0.22)';
+  ctx.fill();
+
+  ctx.strokeStyle = '#22c55e';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  hist.forEach((val, idx) => {
+    const x = (idx / Math.max(1, hist.length - 1)) * (w - 1);
+    const y = h - 1.5 - (Math.min(100, Math.max(0, val)) / 100) * (h - 4);
+    if (idx === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+}
+
+let latestMonitorSnapshot = null;
+
+async function pollRemoteMonitor() {
+  if (state.settings?.sshRemoteMonitoring === false || state.monitorDismissed) return;
+  const reqTabId = state.activeTabId;
+  try {
+    const stats = await window.mobaApi.monitor.poll(reqTabId);
+    if (!stats || reqTabId !== state.activeTabId) return;
+    latestMonitorSnapshot = stats;
+
+    if (els.monDistroIco) {
+      const svg = DISTRO_SVGS[stats.distro] || DISTRO_SVGS.linux;
+      els.monDistroIco.innerHTML = `<span class="mon-distro-box">${svg}</span>`;
+    }
+    if (els.monSource) els.monSource.textContent = stats.hostname || 'Host';
+    if (els.monCellHost) els.monCellHost.dataset.mobaHint = stats.hostTooltip || '';
+
+    const cpuPct = Math.min(100, Math.max(0, Number(stats.cpuPct) || 0));
+    if (els.monCpuVal) els.monCpuVal.textContent = `${cpuPct}%`;
+    if (els.monCellCpu) els.monCellCpu.dataset.mobaHint = stats.cpuTooltip || '';
+
+    const hist = getActiveCpuHistory();
+    hist.push(cpuPct);
+    while (hist.length > 22) hist.shift();
+    drawCpuSparkline();
+
+    if (els.monRamBar) els.monRamBar.style.width = `${stats.ramPct || 0}%`;
+    if (els.monRamDetail) els.monRamDetail.textContent = stats.ramLabel || '-- GB / -- GB';
+    if (els.monCellRam) els.monCellRam.dataset.mobaHint = stats.ramTooltip || '';
+
+    if (els.monNetUpVal) els.monNetUpVal.textContent = stats.netUpLabel || '0.00 Mb/s';
+    if (els.monCellNetUp) els.monCellNetUp.dataset.mobaHint = stats.netTooltip || '';
+    if (els.monNetDownVal) els.monNetDownVal.textContent = stats.netDownLabel || '0.00 Mb/s';
+    if (els.monCellNetDown) els.monCellNetDown.dataset.mobaHint = stats.netTooltip || '';
+
+    if (els.monUptimeVal) els.monUptimeVal.textContent = stats.uptimeLabel || '--';
+    if (els.monCellUptime) els.monCellUptime.dataset.mobaHint = stats.uptimeTooltip || '';
+
+    if (els.monUsersVal) els.monUsersVal.textContent = stats.usersLabel || '--';
+    if (els.monCellUsers) els.monCellUsers.dataset.mobaHint = stats.usersTooltip || '';
+
+    const showProcs = Boolean(state.monShowProcs && stats.procLabel);
+    const showFd = Boolean(state.monShowFd && stats.fdLabel);
+    if (els.monCellProcs) {
+      els.monCellProcs.classList.toggle('hidden', !showProcs);
+      els.monCellProcs.dataset.mobaHint = stats.procTooltip || '';
+      if (els.monProcsVal) els.monProcsVal.textContent = stats.procLabel || '';
+    }
+    if (els.monCellFd) {
+      els.monCellFd.classList.toggle('hidden', !showFd);
+      els.monCellFd.dataset.mobaHint = stats.fdTooltip || '';
+      if (els.monFdVal) els.monFdVal.textContent = stats.fdLabel || '';
+    }
+
+    if (els.monDisksContainer) {
+      els.monDisksContainer.innerHTML = '';
+      const disks = Array.isArray(stats.disks) ? stats.disks : [];
+      disks.forEach((d, idx) => {
+        const cell = document.createElement('div');
+        cell.className = 'mon-cell mon-cell-bar';
+        cell.dataset.mobaHint = stats.disksTooltip || '';
+        const fillCls = d.pct >= 90 ? 'disk-crit' : d.pct >= 75 ? 'disk-warn' : 'disk-ok';
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'mon-text';
+        labelSpan.textContent = `${d.mount}: ${d.pct}%`;
+        cell.innerHTML = `<div class="mon-bg-fill ${fillCls}" style="width:${d.pct}%"></div>${idx === 0 ? HDD_PLATTER_SVG : ''}`;
+        cell.appendChild(labelSpan);
+        els.monDisksContainer.appendChild(cell);
+      });
+    }
+  } catch {}
+}
+
+function toggleSidebar(forceCollapsed) {
+  const collapsed = typeof forceCollapsed === 'boolean'
+    ? (els.sidebar.classList.toggle('collapsed', forceCollapsed), forceCollapsed)
+    : els.sidebar.classList.toggle('collapsed');
+  els.sidebarResizer.classList.toggle('hidden', collapsed);
+  const collapseBtn = document.getElementById('btn-collapse-sidebar');
+  if (collapseBtn) {
+    collapseBtn.innerHTML = collapsed ? '&raquo;' : '&laquo;';
+    collapseBtn.title = collapsed ? 'Expand Sidebar' : 'Collapse Sidebar';
+  }
+  document.getElementById('btn-toggle-sidebar').classList.toggle('active', !collapsed);
+  fitAllVisible();
+}
+
+function setupEvents() {
+  const openNewSsh = () => openSessionModal(null, 'ssh');
+  const openQuickLocal = () => {
+    const sh = state.settings?.defaultShell || 'powershell.exe';
+    const tabLabel = sh === 'cmd.exe' ? 'Command Prompt' : sh === 'pwsh.exe' ? 'PowerShell 7' : 'Windows PowerShell';
+    return createTerminalTab({ type: 'local', name: tabLabel, shell: sh });
+  };
+
+  window.addEventListener('click', (e) => {
+    if (!els.contextMenu.contains(e.target)) hideContextMenu();
+    if (!els.splitPopover.contains(e.target) && !document.getElementById('btn-toggle-split').contains(e.target)) {
+      els.splitPopover.classList.add('hidden');
+    }
+  });
+
+  const showRootSessionsMenu = (clientX, clientY) => {
+    const pasteLabel = state.copiedSessionName
+      ? `Paste settings from "${state.copiedSessionName}" session`
+      : 'Paste session settings';
+    showContextMenu(clientX, clientY, [
+      {
+        icon: '<span style="color:#38bdf8">&#128421;</span>',
+        label: 'New session',
+        onClick: () => openSessionModal({ folder: '' }, 'ssh')
+      },
+      {
+        icon: '<span style="color:#93c5fd">&#128193;</span>',
+        label: 'New folder',
+        onClick: createNewFolderFlow
+      },
+      { sep: true },
+      {
+        icon: '<span style="color:#facc15">&#128194;</span>',
+        label: 'Import sessions (.mxtsessions)...',
+        onClick: handleImportSessions
+      },
+      {
+        icon: '<span style="color:#f87171">&#128190;</span>',
+        label: 'Export all sessions (.mxtsessions)...',
+        onClick: handleExportSessions
+      },
+      { sep: true },
+      {
+        icon: '<span style="color:#cbd5e1">&#128203;</span>',
+        label: pasteLabel,
+        disabled: !state.copiedSessionSettings,
+        onClick: async () => {
+          if (!state.copiedSessionSettings) return;
+          const rootTargets = state.sessions.filter((s) => !(s.folder || '').trim());
+          if (!rootTargets.length) return;
+          const template = JSON.parse(JSON.stringify(state.copiedSessionSettings));
+          const updatedBatch = rootTargets.map((sess) => ({
+            ...sess,
+            ...template,
+            id: sess.id,
+            name: sess.name,
+            folder: sess.folder,
+            host: sess.host,
+            icon: sess.icon,
+            comments: sess.comments
+          }));
+          state.sessions = await window.mobaApi.sessions.saveMany(updatedBatch);
+          renderSessions();
+        }
+      }
+    ]);
+  };
+
+  const handleDropToRoot = async (e) => {
+    e.preventDefault();
+    const draggedFolder = e.dataTransfer?.getData('application/x-moba-folder');
+    if (draggedFolder) {
+      if (!draggedFolder.includes('/')) return;
+      const leaf = draggedFolder.slice(draggedFolder.lastIndexOf('/') + 1);
+      const res = await window.mobaApi.folders.rename(draggedFolder, leaf);
+      if (res) {
+        state.sessions = res.sessions;
+        state.folders = res.folders;
+        if (res.folderIcons) state.folderIcons = res.folderIcons;
+        renderSessions();
+      }
+      return;
+    }
+    let ids = [];
+    try {
+      const multiRaw = e.dataTransfer?.getData('application/x-moba-sessions');
+      if (multiRaw) ids = JSON.parse(multiRaw);
+    } catch {}
+    if (!ids.length) {
+      const singleId = e.dataTransfer?.getData('text/plain');
+      if (singleId) ids = [singleId];
+    }
+    if (!ids.length) return;
+    const res = await window.mobaApi.sessions.moveManyToFolder(ids, '');
+    state.sessions = res.sessions;
+    state.folders = res.folders;
+    renderSessions();
+  };
+
+  const rootHeaderEl = document.getElementById('user-sessions-root');
+  rootHeaderEl?.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    showRootSessionsMenu(e.clientX, e.clientY);
+  });
+  rootHeaderEl?.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    rootHeaderEl.classList.add('drag-over');
+  });
+  rootHeaderEl?.addEventListener('dragleave', () => {
+    rootHeaderEl.classList.remove('drag-over');
+  });
+  rootHeaderEl?.addEventListener('drop', async (e) => {
+    rootHeaderEl.classList.remove('drag-over');
+    await handleDropToRoot(e);
+  });
+
+  document.getElementById('btn-new-session').addEventListener('click', openNewSsh);
+  els.sessionTree.addEventListener('click', (e) => {
+    if (e.target !== els.sessionTree) return;
+    state.selectedSessionIds.clear();
+    state.selectedSessionId = null;
+    renderSessions();
+  });
+  els.sessionTree.addEventListener('dragover', (e) => {
+    if (e.target.closest('.folder-group')) return;
+    e.preventDefault();
+    els.sessionTree.classList.add('drag-over-root');
+  });
+  els.sessionTree.addEventListener('dragleave', (e) => {
+    if (e.target === els.sessionTree) {
+      els.sessionTree.classList.remove('drag-over-root');
+    }
+  });
+  els.sessionTree.addEventListener('drop', async (e) => {
+    els.sessionTree.classList.remove('drag-over-root');
+    if (e.target.closest('.folder-group')) return;
+    await handleDropToRoot(e);
+  });
+  els.sessionTree.addEventListener('contextmenu', (e) => {
+    if (e.target !== els.sessionTree) return;
+    e.preventDefault();
+    showRootSessionsMenu(e.clientX, e.clientY);
+  });
+  document.getElementById('btn-sftp-connect-ssh').addEventListener('click', openNewSsh);
+  document.getElementById('btn-sftp-open-local').addEventListener('click', openQuickLocal);
+  document.getElementById('btn-settings').addEventListener('click', openSettingsModal);
+  document.getElementById('btn-manage-credentials').addEventListener('click', () => openCredentialsModal('credential'));
+
+  // Global Settings & Master Password events
+  document.getElementById('btn-settings-close')?.addEventListener('click', closeSettingsModal);
+  document.getElementById('btn-settings-cancel')?.addEventListener('click', closeSettingsModal);
+  document.querySelectorAll('#settings-modal [data-settings-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => selectSettingsTab(btn.dataset.settingsTab));
+  });
+  document.getElementById('btn-set-open-creds')?.addEventListener('click', () => {
+    closeSettingsModal();
+    openCredentialsModal('credential');
+  });
+  document.getElementById('btn-set-edit-presets')?.addEventListener('click', () => {
+    closeSettingsModal();
+    openPresetsModal();
+  });
+  document.getElementById('btn-presets-close')?.addEventListener('click', closePresetsModal);
+  document.getElementById('btn-presets-ok')?.addEventListener('click', closePresetsModal);
+  document.getElementById('btn-set-win-login')?.addEventListener('click', () => {
+    const inp = document.getElementById('set-ssh-default-login');
+    if (inp) inp.value = '<Same as Windows login>';
+  });
+  document.getElementById('btn-set-open-creds-sec')?.addEventListener('click', () => {
+    closeSettingsModal();
+    openCredentialsModal('credential');
+  });
+  document.getElementById('btn-term-paste-warn')?.addEventListener('click', () => {
+    const d = document.getElementById('term-drawer-pastewarn');
+    const b = document.getElementById('btn-term-paste-warn');
+    if (!d) return;
+    const willOpen = d.classList.contains('hidden');
+    d.classList.toggle('hidden', !willOpen);
+    b?.classList.toggle('active', willOpen);
+  });
+  document.getElementById('set-home-dir')?.addEventListener('change', (e) => {
+    maybeSyncLogDirWithHome(e.target.value);
+  });
+  document.getElementById('btn-set-browse-home')?.addEventListener('click', async () => {
+    const picked = await window.mobaApi.dialog.pickFile({
+      title: 'Select Terminal Home Directory',
+      properties: ['openDirectory']
+    });
+    if (picked) {
+      const inp = document.getElementById('set-home-dir');
+      if (inp) inp.value = picked;
+      maybeSyncLogDirWithHome(picked);
+    }
+  });
+  document.getElementById('btn-set-browse-editor')?.addEventListener('click', async () => {
+    const picked = await window.mobaApi.dialog.pickFile({
+      title: 'Select Default Text Editor Program',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Executable Programs (*.exe, *.cmd, *.bat)', extensions: ['exe', 'cmd', 'bat'] },
+        { name: 'All Files (*.*)', extensions: ['*'] }
+      ]
+    });
+    if (picked) {
+      const inp = document.getElementById('set-text-editor');
+      if (inp) inp.value = picked;
+    }
+  });
+  document.getElementById('btn-set-reset-editor')?.addEventListener('click', () => {
+    const inp = document.getElementById('set-text-editor');
+    if (inp) inp.value = '<NovaX Text Editor>';
+  });
+  document.getElementById('btn-set-browse-log')?.addEventListener('click', async () => {
+    const picked = await window.mobaApi.dialog.pickFile({
+      title: 'Select Terminal Log Directory',
+      properties: ['openDirectory']
+    });
+    if (picked) {
+      const inp = document.getElementById('set-log-dir');
+      if (inp) inp.value = picked;
+    }
+  });
+  const logNameInput = document.getElementById('set-log-filename');
+  const logNameTooltip = document.getElementById('log-filename-tooltip');
+  const showLogNameTooltip = () => {
+    hideMobaHintPopup();
+    logNameTooltip?.classList.remove('hidden');
+  };
+  logNameInput?.addEventListener('focus', () => {
+    if (logNameInput.value.trim() === '<default>') {
+      logNameInput.value = '';
+    }
+    showLogNameTooltip();
+  });
+  logNameInput?.addEventListener('input', showLogNameTooltip);
+  logNameInput?.addEventListener('click', showLogNameTooltip);
+  logNameInput?.addEventListener('blur', () => {
+    if (!logNameInput.value.trim()) {
+      logNameInput.value = '<default>';
+    }
+    logNameTooltip?.classList.add('hidden');
+  });
+  logNameTooltip?.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+  });
+  document.getElementById('btn-set-reset-logname')?.addEventListener('click', () => {
+    if (logNameInput) {
+      logNameInput.value = '<default>';
+      logNameTooltip?.classList.add('hidden');
+    }
+  });
+
+  // Global MobaXterm HTML Hint Tooltip ([data-moba-hint])
+  const hintPopup = document.getElementById('moba-hint-popup');
+  let activeHintEl = null;
+  const positionHintPopup = (clientX, clientY) => {
+    if (!hintPopup || hintPopup.classList.contains('hidden')) return;
+    const pad = 8;
+    const rect = hintPopup.getBoundingClientRect();
+    let left = clientX + 2;
+    let top = clientY + 22;
+    if (left + rect.width + pad > window.innerWidth) {
+      left = Math.max(pad, window.innerWidth - rect.width - pad);
+    }
+    if (top + rect.height + pad > window.innerHeight) {
+      top = Math.max(pad, clientY - rect.height - 10);
+    }
+    hintPopup.style.left = `${left}px`;
+    hintPopup.style.top = `${top}px`;
+  };
+  document.addEventListener('mouseover', (e) => {
+    if (!hintPopup) return;
+    const target = e.target.closest?.('[data-moba-hint]');
+    if (!target || !target.dataset.mobaHint) {
+      activeHintEl = null;
+      hintPopup.classList.add('hidden');
+      return;
+    }
+    if (target === logNameInput && !logNameTooltip?.classList.contains('hidden')) {
+      activeHintEl = null;
+      hintPopup.classList.add('hidden');
+      return;
+    }
+    if (target !== activeHintEl) {
+      activeHintEl = target;
+      hintPopup.innerHTML = target.dataset.mobaHint || '';
+      hintPopup.classList.remove('hidden');
+      positionHintPopup(e.clientX, e.clientY);
+    }
+  });
+  document.addEventListener('mousemove', (e) => {
+    if (activeHintEl && hintPopup && !hintPopup.classList.contains('hidden')) {
+      positionHintPopup(e.clientX, e.clientY);
+    }
+  });
+  document.addEventListener('mouseout', (e) => {
+    if (!activeHintEl || !hintPopup) return;
+    const nextTarget = e.relatedTarget?.closest?.('[data-moba-hint]');
+    if (!nextTarget) {
+      activeHintEl = null;
+      hintPopup.classList.add('hidden');
+    }
+  });
+  document.addEventListener('mousedown', () => {
+    activeHintEl = null;
+    hintPopup?.classList.add('hidden');
+  });
+  document.getElementById('btn-default-color-settings')?.addEventListener('click', () => {
+    openTermColorsModal('global');
+  });
+  document.getElementById('btn-session-customize-colors')?.addEventListener('click', () => {
+    openTermColorsModal('session');
+  });
+  els.fieldScheme?.addEventListener('change', () => {
+    if (els.fieldScheme.value !== 'Custom color theme') {
+      state.editingSessionCustomColors = null;
+    }
+  });
+  document.getElementById('btn-tc-close')?.addEventListener('click', closeTermColorsModal);
+  document.getElementById('tc-col-bg')?.addEventListener('input', (e) => handleIndividualColorPick('BackgroundColour', e.target.value));
+  document.getElementById('tc-col-fg')?.addEventListener('input', (e) => handleIndividualColorPick('ForegroundColour', e.target.value));
+  document.getElementById('tc-col-cursor')?.addEventListener('input', (e) => handleIndividualColorPick('CursorColour', e.target.value));
+  document.getElementById('tc-scheme-select')?.addEventListener('change', (e) => {
+    const val = e.target.value;
+    if (val === 'Current global color theme') {
+      termColorsUiState.workingColors = { ...(termColorsUiState.baselineGlobalColors || getGlobalPalette()) };
+      syncTermColorsSwatches();
+    } else if (BUILTIN_COLOR_SCHEMES[val]) {
+      termColorsUiState.workingColors = normalizePaletteObj(BUILTIN_COLOR_SCHEMES[val]);
+      syncTermColorsSwatches();
+    } else if (state.settings?.customColorThemes?.[val]) {
+      termColorsUiState.workingColors = normalizePaletteObj(state.settings.customColorThemes[val]);
+      syncTermColorsSwatches();
+    }
+    updateTermColorsThemeButtons();
+  });
+  document.getElementById('btn-tc-rename-theme')?.addEventListener('click', async () => {
+    const sel = document.getElementById('tc-scheme-select');
+    if (!sel) return;
+    const curVal = sel.value;
+    const customs = { ...(state.settings?.customColorThemes || {}) };
+    const isRenamingExisting = Boolean(customs[curVal]);
+    const rawName = await askInputModal({
+      title: 'NovaX',
+      label: 'Please enter a name for this color theme',
+      defaultValue: isRenamingExisting ? curVal : ''
+    });
+    if (!rawName) return;
+    const trimmed = rawName.trim();
+    if (!trimmed) return;
+    const reserved = new Set([
+      'Current global color theme',
+      'Custom color theme',
+      ...Object.keys(BUILTIN_COLOR_SCHEMES)
+    ]);
+    if (reserved.has(trimmed) || (customs[trimmed] && trimmed !== curVal)) {
+      window.alert('Sorry, this color theme already exists.');
+      return;
+    }
+    if (isRenamingExisting && trimmed !== curVal) {
+      delete customs[curVal];
+    }
+    customs[trimmed] = { ...termColorsUiState.workingColors };
+    state.settings = await window.mobaApi.settings.save({ ...state.settings, customColorThemes: customs });
+    populateSchemeDropdownElement(sel, trimmed);
+    populateSessionSchemeSelect(els.fieldScheme?.value || 'Current global color theme');
+    updateTermColorsThemeButtons();
+  });
+  document.getElementById('btn-tc-del-theme')?.addEventListener('click', async () => {
+    const sel = document.getElementById('tc-scheme-select');
+    if (!sel) return;
+    const curVal = sel.value;
+    const customs = { ...(state.settings?.customColorThemes || {}) };
+    if (!customs[curVal]) return;
+    if (!window.confirm('Are you sure you want to remove this custom color theme from the list?')) return;
+    delete customs[curVal];
+    state.settings = await window.mobaApi.settings.save({ ...state.settings, customColorThemes: customs });
+    populateSchemeDropdownElement(sel, 'Custom color theme');
+    populateSessionSchemeSelect(els.fieldScheme?.value === curVal ? 'Current global color theme' : els.fieldScheme?.value);
+    updateTermColorsThemeButtons();
+  });
+  document.getElementById('btn-tc-import-theme')?.addEventListener('click', async () => {
+    const res = await window.mobaApi.colors.importFile();
+    if (!res || res.canceled) return;
+    if (!res.ok) {
+      window.alert(res.error || 'Sorry, this color theme file format is not supported.');
+      return;
+    }
+    const importedPal = normalizePaletteObj(res.colors);
+    termColorsUiState.workingColors = { ...importedPal };
+    syncTermColorsSwatches();
+
+    const sel = document.getElementById('tc-scheme-select');
+    const existingMatch = findMatchingNamedScheme(importedPal);
+    if (existingMatch) {
+      populateSchemeDropdownElement(sel, existingMatch);
+    } else {
+      const customs = { ...(state.settings?.customColorThemes || {}) };
+      const reserved = new Set([
+        'Current global color theme',
+        'Custom color theme',
+        ...Object.keys(BUILTIN_COLOR_SCHEMES)
+      ]);
+      let candidate = (res.name || 'Imported theme').trim();
+      if (reserved.has(candidate)) candidate = `${candidate} (Imported)`;
+      let suffix = 2;
+      const base = candidate;
+      while (customs[candidate] && !palettesEqual(customs[candidate], importedPal)) {
+        candidate = `${base} (${suffix++})`;
+      }
+      customs[candidate] = { ...importedPal };
+      state.settings = await window.mobaApi.settings.save({ ...state.settings, customColorThemes: customs });
+      populateSchemeDropdownElement(sel, candidate);
+      populateSessionSchemeSelect(els.fieldScheme?.value || 'Current global color theme');
+    }
+    updateTermColorsThemeButtons();
+  });
+  document.getElementById('btn-tc-export-theme')?.addEventListener('click', async () => {
+    const sel = document.getElementById('tc-scheme-select');
+    const name = sel?.value || 'Current_global_color_theme';
+    await window.mobaApi.colors.exportFile({
+      name,
+      colors: termColorsUiState.workingColors || getGlobalPalette()
+    });
+  });
+  document.getElementById('btn-tc-ok')?.addEventListener('click', () => {
+    const sel = document.getElementById('tc-scheme-select');
+    const curType = document.getElementById('tc-cursor-type')?.value || 'block';
+    const boldAsBright = Boolean(document.getElementById('tc-bold-bright')?.checked);
+    const chosenScheme = sel?.value || 'Current global color theme';
+    const chosenColors = { ...(termColorsUiState.workingColors || getGlobalPalette()) };
+
+    if (termColorsUiState.mode === 'session') {
+      populateSessionSchemeSelect(chosenScheme);
+      state.editingSessionCustomColors = chosenScheme === 'Custom color theme' ? chosenColors : null;
+      state.editingSessionCursorType = curType;
+      state.editingSessionBoldAsBright = boldAsBright;
+      if (els.fieldCursorBlink) {
+        els.fieldCursorBlink.checked = curType.startsWith('blinking_');
+      }
+    } else {
+      state.stagedTerminalColors = chosenColors;
+      state.stagedCursorType = curType;
+      state.stagedBoldAsBright = boldAsBright;
+      state.stagedColorScheme = chosenScheme;
+    }
+    closeTermColorsModal();
+  });
+
+  document.getElementById('btn-set-master-pw')?.addEventListener('click', () => openMasterPassModal('configure'));
+  document.getElementById('btn-master-password-open')?.addEventListener('click', () => openMasterPassModal('configure'));
+  document.getElementById('settings-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nextCursorType = state.stagedCursorType || state.settings?.cursorType || 'block';
+    const next = {
+      ...state.settings,
+      terminalHomeDir: (document.getElementById('set-home-dir')?.value || '').trim(),
+      defaultTextEditor: (document.getElementById('set-text-editor')?.value || '').trim() || '<NovaX Text Editor>',
+      defaultShell: document.getElementById('set-default-shell')?.value || 'powershell.exe',
+      colorScheme: state.stagedColorScheme || state.settings?.colorScheme || 'Current global color theme',
+      terminalColors: normalizePaletteObj(state.stagedTerminalColors || state.settings?.terminalColors || DEFAULT_TERMINAL_COLORS),
+      cursorType: nextCursorType,
+      cursorBlink: nextCursorType.startsWith('blinking_'),
+      boldAsBright: state.stagedBoldAsBright !== undefined ? Boolean(state.stagedBoldAsBright) : (state.settings?.boldAsBright !== false),
+      syntaxHighlight: document.getElementById('set-syntax-highlight')?.value || 'standard',
+      pasteRightClick: Boolean(document.getElementById('set-paste-rightclick')?.checked),
+      pasteWarnMultiline: Boolean(document.getElementById('set-paste-warn-multiline')?.checked),
+      closePrompt: Boolean(document.getElementById('set-close-prompt')?.checked),
+      logTerminalOutput: Boolean(document.getElementById('set-log-enabled')?.checked),
+      logDirectory: (document.getElementById('set-log-dir')?.value || '').trim(),
+      logFilename: (document.getElementById('set-log-filename')?.value || '').trim() || '<default>',
+      logType: document.getElementById('set-log-type')?.value || 'printable',
+      backspaceCtrlH: Boolean(document.getElementById('set-backspace-ctrlh')?.checked),
+      useWindowsPath: Boolean(document.getElementById('set-use-win-path')?.checked),
+      promptType: document.getElementById('set-prompt-type')?.value || 'modern',
+      sshEnableBrowser: Boolean(document.getElementById('set-ssh-enable-browser')?.checked),
+      sshAutoSwitchBrowser: Boolean(document.getElementById('set-ssh-auto-switch-browser')?.checked),
+      sshRemoteMonitoring: Boolean(document.getElementById('set-ssh-remote-monitoring')?.checked),
+      sshPreserveDates: Boolean(document.getElementById('set-ssh-preserve-dates')?.checked),
+      followFolder: Boolean(document.getElementById('set-follow-folder')?.checked),
+      sshDefaultLogin: (document.getElementById('set-ssh-default-login')?.value || '').trim(),
+      sshCompression: Boolean(document.getElementById('set-ssh-compression')?.checked),
+      sshKeepalive: Boolean(document.getElementById('set-ssh-keepalive')?.checked),
+      sshDisplayBanner: Boolean(document.getElementById('set-ssh-banner')?.checked)
+    };
+    state.settings = await window.mobaApi.settings.save(next);
+    applyGlobalUiSettings();
+    closeSettingsModal();
+  });
+
+  document.getElementById('btn-master-pass-close')?.addEventListener('click', closeMasterPassModal);
+  document.getElementById('btn-master-cancel')?.addEventListener('click', closeMasterPassModal);
+  document.getElementById('btn-master-remove')?.addEventListener('click', async () => {
+    const cur = document.getElementById('master-current-input')?.value || '';
+    const res = await window.mobaApi.credentials.removeMasterPassword(cur);
+    if (!res.ok) {
+      document.getElementById('master-pass-error').textContent = res.error || 'Failed to remove Master Password.';
+      return;
+    }
+    state.credStatus = await window.mobaApi.credentials.status();
+    state.credentials = await window.mobaApi.credentials.list();
+    updateMasterStatusText();
+    closeMasterPassModal();
+  });
+  document.getElementById('master-pass-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById('master-pass-error');
+    const cur = document.getElementById('master-current-input')?.value || '';
+    const pw = document.getElementById('master-new-input')?.value || '';
+    const conf = document.getElementById('master-confirm-input')?.value || '';
+    if (masterModalMode === 'unlock') {
+      const res = await window.mobaApi.credentials.unlock(pw);
+      if (!res.ok) {
+        errEl.textContent = res.error || 'Incorrect Master Password.';
+        return;
+      }
+      state.credStatus = await window.mobaApi.credentials.status();
+      state.credentials = res.credentials || [];
+      if (Array.isArray(res.sessions)) state.sessions = res.sessions;
+      else state.sessions = await window.mobaApi.sessions.list();
+      if (res.presets) state.presets = res.presets;
+      renderSessions();
+      updateMasterStatusText();
+      const cb = pendingMasterCallback;
+      closeMasterPassModal();
+      if (cb) cb();
+      return;
+    }
+    if (pw !== conf) {
+      errEl.textContent = 'Passwords do not match.';
+      return;
+    }
+    const res = await window.mobaApi.credentials.setMasterPassword({ currentPassword: cur, newPassword: pw });
+    if (!res.ok) {
+      errEl.textContent = res.error || 'Failed to set Master Password.';
+      return;
+    }
+    state.credStatus = await window.mobaApi.credentials.status();
+    state.credentials = await window.mobaApi.credentials.list();
+    updateMasterStatusText();
+    closeMasterPassModal();
+  });
+  els.fieldCredential.addEventListener('change', () => {
+    const chosen = state.credentials.find((c) => c.id === els.fieldCredential.value);
+    if (chosen) {
+      els.fieldUsername.value = chosen.username || '';
+      if (chosen.password) els.fieldPassword.value = chosen.password;
+    }
+  });
+
+  // Credentials Modal events
+  document.getElementById('btn-cred-close').addEventListener('click', closeCredentialsModal);
+  document.getElementById('btn-cred-ok').addEventListener('click', closeCredentialsModal);
+  document.querySelectorAll('input[name="save-pw-mode"]').forEach((r) => {
+    r.addEventListener('change', async () => {
+      state.settings = await window.mobaApi.settings.save({ ...state.settings, savePasswordsMode: r.value });
+    });
+  });
+  document.getElementById('chk-save-passphrases')?.addEventListener('change', async (e) => {
+    state.settings = await window.mobaApi.settings.save({ ...state.settings, savePassphrases: e.target.checked });
+  });
+  document.querySelectorAll('.cred-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.credActiveKind = btn.dataset.credKind;
+      document.querySelectorAll('.cred-tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      renderCredentialsTable();
+    });
+  });
+  els.btnCredShow.addEventListener('click', () => {
+    state.credShowPasswords = !state.credShowPasswords;
+    els.btnCredShow.textContent = state.credShowPasswords ? 'Hide passwords' : 'Show passwords';
+    renderCredentialsTable();
+  });
+  document.getElementById('btn-cred-new').addEventListener('click', () => showCredInlineForm(null));
+  document.getElementById('btn-cred-edit').addEventListener('click', () => {
+    const selected = state.credentials.find((c) => c.id === state.selectedCredId);
+    if (selected) showCredInlineForm(selected);
+  });
+  document.getElementById('btn-cred-inline-cancel').addEventListener('click', () => {
+    els.credInlineForm.classList.add('hidden');
+  });
+  els.credInlineForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const item = {
+      id: els.credEditId.value || `cred-${Date.now()}`,
+      kind: state.credActiveKind,
+      name: els.credEditName.value.trim() || 'Credential',
+      username: els.credEditUser.value.trim(),
+      password: els.credEditPass.value
+    };
+    state.credentials = await window.mobaApi.credentials.save(item);
+    state.selectedCredId = item.id;
+    els.credInlineForm.classList.add('hidden');
+    renderCredentialsTable();
+    renderCredentialDropdown(els.fieldCredential?.value || '');
+  });
+  document.getElementById('btn-cred-del-selected').addEventListener('click', async () => {
+    if (!state.selectedCredId) return;
+    state.credentials = await window.mobaApi.credentials.delete(state.selectedCredId);
+    state.selectedCredId = null;
+    renderCredentialsTable();
+  });
+  document.getElementById('btn-cred-del-all').addEventListener('click', async () => {
+    state.credentials = await window.mobaApi.credentials.deleteAll(state.credActiveKind);
+    state.selectedCredId = null;
+    renderCredentialsTable();
+  });
+  document.getElementById('btn-cred-export').addEventListener('click', () => {
+    window.mobaApi.credentials.exportFile();
+  });
+  document.getElementById('btn-tab-add').addEventListener('click', openQuickLocal);
+  document.getElementById('btn-welcome-new-session')?.addEventListener('click', openNewSsh);
+  document.getElementById('btn-welcome-recover').addEventListener('click', async () => {
+    const lastList = await window.mobaApi.sessions.getLast?.();
+    if (Array.isArray(lastList) && lastList.length > 0) {
+      lastList.forEach((savedSess, idx) => {
+        const latest = (savedSess.id && state.sessions.find((s) => s.id === savedSess.id)) || savedSess;
+        createTerminalTab(latest, idx < lastList.length - 1);
+      });
+      return;
+    }
+    if (state.sessions.length > 0) {
+      createTerminalTab(state.sessions[0]);
+    } else {
+      openQuickLocal();
+    }
+  });
+  window.addEventListener('beforeunload', () => {
+    persistLastOpenSessions();
+  });
+
+  els.fieldSave?.addEventListener('change', syncSaveBookmarkDrawer);
+
+  // Session Wizard buttons & subtabs
+  document.querySelectorAll('.wiz-type-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextType = btn.dataset.wizType;
+      if (state.editingPresetMode) {
+        openSessionModal(null, nextType, true);
+      } else if (!els.fieldId.value) {
+        openSessionModal({
+          host: els.fieldHost.value,
+          name: els.fieldName.value,
+          folder: els.fieldFolder.value,
+          _keepSaveChecked: Boolean(els.fieldSave?.checked)
+        }, nextType, false);
+      } else {
+        selectWizardType(nextType);
+      }
+    });
+  });
+  document.querySelectorAll('#session-modal .wiz-subtab[data-subtab]').forEach((btn) => {
+    btn.addEventListener('click', () => selectWizardSubtab(btn.dataset.subtab));
+  });
+
+  // Remote Monitoring Bar scroll, close, & right-click PopupRemoteMonitoring menu
+  let monScrollTimer = null;
+  const startMonScroll = (delta) => {
+    if (!els.monScrollTrack) return;
+    els.monScrollTrack.scrollLeft += delta;
+    clearInterval(monScrollTimer);
+    monScrollTimer = setInterval(() => {
+      els.monScrollTrack.scrollLeft += delta;
+    }, 80);
+  };
+  const stopMonScroll = () => {
+    if (monScrollTimer) {
+      clearInterval(monScrollTimer);
+      monScrollTimer = null;
+    }
+  };
+  const btnMonLeft = document.getElementById('btn-mon-scroll-left');
+  const btnMonRight = document.getElementById('btn-mon-scroll-right');
+  btnMonLeft?.addEventListener('mousedown', () => startMonScroll(-90));
+  btnMonRight?.addEventListener('mousedown', () => startMonScroll(90));
+  window.addEventListener('mouseup', stopMonScroll);
+  els.monScrollTrack?.addEventListener('wheel', (e) => {
+    if (e.deltaY !== 0) {
+      els.monScrollTrack.scrollLeft += e.deltaY;
+    }
+  }, { passive: true });
+  document.getElementById('btn-mon-close')?.addEventListener('click', () => {
+    state.monitorDismissed = true;
+    hideMobaHintPopup();
+    els.monBar?.classList.add('hidden');
+    fitAllVisible();
+  });
+  els.monBar?.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    showContextMenu(e.clientX, e.clientY, [
+      {
+        icon: state.monShowProcs ? '<span style="color:#4ade80">&#10004;</span>' : '',
+        label: 'Processes (active/total)',
+        onClick: () => {
+          state.monShowProcs = !state.monShowProcs;
+          pollRemoteMonitor();
+        }
+      },
+      {
+        icon: state.monShowFd ? '<span style="color:#4ade80">&#10004;</span>' : '',
+        label: 'File descriptors',
+        onClick: () => {
+          state.monShowFd = !state.monShowFd;
+          pollRemoteMonitor();
+        }
+      },
+      { sep: true },
+      {
+        icon: '<span style="color:#60a5fa">&#128203;</span>',
+        label: 'Copy monitoring information',
+        onClick: () => {
+          if (!latestMonitorSnapshot) return;
+          const s = latestMonitorSnapshot;
+          const diskTxt = (s.disks || []).map((d) => `${d.mount}: ${d.pct}%`).join(', ');
+          const summary = [
+            `Host: ${s.hostname}`,
+            `CPU: ${s.cpuPct}%`,
+            `RAM: ${s.ramLabel}`,
+            `Net (upload): ${s.netUpLabel}`,
+            `Net (download): ${s.netDownLabel}`,
+            `UpTime: ${s.uptimeLabel}`,
+            `Users: ${s.usersLabel}`,
+            `Partitions: ${diskTxt}`
+          ].join('\r\n');
+          navigator.clipboard.writeText(summary).catch(() => {});
+        }
+      },
+      {
+        icon: '<span style="color:#f87171">&#10006;</span>',
+        label: 'Hide remote monitoring bar',
+        onClick: () => {
+          state.monitorDismissed = true;
+          els.monBar?.classList.add('hidden');
+          fitAllVisible();
+        }
+      }
+    ]);
+  });
+
+  // Toolbar buttons
+  document.getElementById('btn-toggle-sidebar').addEventListener('click', toggleSidebar);
+  document.getElementById('btn-collapse-sidebar').addEventListener('click', toggleSidebar);
+
+  // Split 4-Mode Popover events
+  document.getElementById('btn-toggle-split').addEventListener('click', () => {
+    els.splitPopover.classList.toggle('hidden');
+  });
+  document.querySelectorAll('.split-opt').forEach((btn) => {
+    btn.addEventListener('click', () => setSplitMode(btn.dataset.splitMode));
+  });
+
+  document.getElementById('btn-multi-exec').addEventListener('click', (e) => {
+    state.multiExec = !state.multiExec;
+    e.currentTarget.classList.toggle('active', state.multiExec);
+    updateStatusBar();
+  });
+
+  const btnFind = document.getElementById('btn-find');
+  const setFindBarVisible = (show) => {
+    els.findBar.classList.toggle('hidden', !show);
+    btnFind?.classList.toggle('active', show);
+    if (show) {
+      els.findInput.focus();
+      els.findInput.select();
+    }
+  };
+  btnFind?.addEventListener('click', () => {
+    setFindBarVisible(els.findBar.classList.contains('hidden'));
+  });
+  document.getElementById('btn-find-close').addEventListener('click', () => setFindBarVisible(false));
+  document.getElementById('btn-find-next').addEventListener('click', () => {
+    const active = getTab(state.activeTabId);
+    if (active) active.searchAddon.findNext(els.findInput.value);
+  });
+  document.getElementById('btn-find-prev').addEventListener('click', () => {
+    const active = getTab(state.activeTabId);
+    if (active) active.searchAddon.findPrevious(els.findInput.value);
+  });
+  els.findInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const active = getTab(state.activeTabId);
+      if (!active) return;
+      if (e.shiftKey) active.searchAddon.findPrevious(els.findInput.value);
+      else active.searchAddon.findNext(els.findInput.value);
+    } else if (e.key === 'Escape') {
+      setFindBarVisible(false);
+    }
+  });
+
+  document.querySelectorAll('.sidebar-tab').forEach((btn) => {
+    btn.addEventListener('click', () => switchSidebarPanel(btn.dataset.panel));
+  });
+
+  const parseQuickSshTarget = (rawVal) => {
+    const cleaned = String(rawVal || '').trim().replace(/^ssh\s+/i, '').trim();
+    if (!cleaned || /\s/.test(cleaned)) return null;
+
+    let user = '';
+    let hostPort = cleaned;
+    if (cleaned.includes('@')) {
+      const atIdx = cleaned.lastIndexOf('@');
+      user = cleaned.slice(0, atIdx).trim();
+      hostPort = cleaned.slice(atIdx + 1).trim();
+    }
+    if (!hostPort) return null;
+
+    let host = hostPort;
+    let port = 22;
+    const portMatch = hostPort.match(/^(.+):(\d{1,5})$/);
+    if (portMatch && !hostPort.includes('::')) {
+      host = portMatch[1].trim();
+      const parsedPort = Number(portMatch[2]);
+      if (parsedPort >= 1 && parsedPort <= 65535) port = parsedPort;
+    }
+
+    const isIpv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host);
+    const isHostname = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+$/.test(host)
+      || host.toLowerCase() === 'localhost';
+    if (!isIpv4 && !isHostname && !cleaned.includes('@')) return null;
+
+    return { host, port, username: user };
+  };
+
+  const handleQuickConnectEnter = (rawVal) => {
+    const val = String(rawVal || '').trim();
+    if (!val) return false;
+
+    if (val.includes('@')) {
+      const target = parseQuickSshTarget(val);
+      if (target) {
+        createTerminalTab({
+          type: 'ssh',
+          name: target.username ? `${target.username}@${target.host}` : target.host,
+          host: target.host,
+          port: target.port,
+          username: target.username
+        });
+        return true;
+      }
+    }
+
+    const lower = val.toLowerCase();
+    const exactMatch = state.sessions.find((s) =>
+      (s.name || '').toLowerCase() === lower || (s.host || '').toLowerCase() === lower
+    );
+    if (exactMatch) {
+      createTerminalTab(exactMatch);
+      return true;
+    }
+
+    const target = parseQuickSshTarget(val);
+    if (target) {
+      const defLogin = resolveDefaultSshLogin();
+      createTerminalTab({
+        type: 'ssh',
+        name: defLogin ? `${defLogin}@${target.host}` : target.host,
+        host: target.host,
+        port: target.port,
+        username: defLogin
+      });
+      return true;
+    }
+
+    const partialMatch = state.sessions.find((s) =>
+      `${s.name} ${s.host || ''}`.toLowerCase().includes(lower)
+    );
+    if (partialMatch) {
+      createTerminalTab(partialMatch);
+      return true;
+    }
+    return false;
+  };
+
+  els.sessionFilter.addEventListener('input', renderSessions);
+  els.sessionFilter.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    handleQuickConnectEnter(els.sessionFilter.value);
+  });
+
+  els.homeSessionSearch.addEventListener('input', renderSessions);
+  els.homeSessionSearch.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    handleQuickConnectEnter(els.homeSessionSearch.value);
+  });
+
+  document.getElementById('btn-modal-close').addEventListener('click', closeSessionModal);
+  document.getElementById('btn-modal-cancel').addEventListener('click', closeSessionModal);
+  document.getElementById('btn-open-jumphosts').addEventListener('click', openJumpHostsModal);
+  document.getElementById('btn-jh-close').addEventListener('click', closeJumpHostsModal);
+  document.getElementById('btn-jh-ok').addEventListener('click', closeJumpHostsModal);
+  document.getElementById('btn-jh-add').addEventListener('click', () => {
+    state.editingJumpHosts.push({ host: '', username: 'root', port: 22, privateKeyPath: '' });
+    renderJumpHostRows();
+  });
+  document.getElementById('btn-pick-session-icon').addEventListener('click', () => {
+    openIconPickerModal(els.fieldIcon.value, (chosen) => {
+      els.fieldIcon.value = chosen;
+      updateModalIconPreview();
+    });
+  });
+  document.getElementById('btn-pick-folder-icon')?.addEventListener('click', () => {
+    const iconInput = document.getElementById('folder-modal-icon');
+    openIconPickerModal(iconInput?.value || 'folder', (chosen) => {
+      if (iconInput) iconInput.value = chosen;
+      updateFolderModalIconPreview();
+    }, true);
+  });
+  document.getElementById('btn-folder-modal-close')?.addEventListener('click', closeFolderModal);
+  document.getElementById('btn-folder-modal-cancel')?.addEventListener('click', closeFolderModal);
+  document.getElementById('folder-modal-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const oldName = normalizeFolderPathClient(document.getElementById('folder-modal-oldname')?.value || '');
+    const parent = normalizeFolderPathClient(document.getElementById('folder-modal-parent')?.value || '');
+    const rawLeaf = normalizeFolderPathClient(document.getElementById('folder-modal-name')?.value || '');
+    const icon = document.getElementById('folder-modal-icon')?.value || '';
+    if (!rawLeaf) return;
+    const fullName = parent ? `${parent}/${rawLeaf}` : rawLeaf;
+    const res = await window.mobaApi.folders.save({ oldName, name: fullName, icon });
+    if (res) {
+      state.sessions = res.sessions;
+      state.folders = res.folders;
+      state.folderIcons = res.folderIcons || {};
+      if (oldName && oldName !== fullName && state.collapsedFolders.has(oldName)) {
+        state.collapsedFolders.delete(oldName);
+        state.collapsedFolders.add(fullName);
+      } else if (!oldName) {
+        if (parent) state.collapsedFolders.delete(parent);
+        state.collapsedFolders.delete(fullName);
+      }
+      renderSessions();
+    }
+    closeFolderModal();
+  });
+  document.getElementById('btn-icon-picker-close').addEventListener('click', closeIconPickerModal);
+  document.getElementById('btn-icon-picker-cancel').addEventListener('click', closeIconPickerModal);
+  document.getElementById('btn-pick-key').addEventListener('click', async () => {
+    const picked = await window.mobaApi.dialog.pickFile({ title: 'Select SSH Private Key' });
+    if (picked) els.fieldKeypath.value = picked;
+  });
+
+  els.sessionForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const wizType = els.fieldType.value || 'ssh';
+    const hostVal = els.fieldHost.value.trim();
+    const userVal = els.fieldUsername.value.trim();
+    const defaultName = wizType === 'local'
+      ? (els.fieldShell.value || 'Local Shell')
+      : (userVal ? `${hostVal || 'Server'} (${userVal})` : (hostVal || 'Server'));
+
+    const session = {
+      id: els.fieldId.value || `sess-${Date.now()}`,
+      type: wizType,
+      name: els.fieldName.value.trim() || defaultName,
+      folder: els.fieldFolder.value.trim(),
+      icon: els.fieldIcon.value || '',
+      host: hostVal,
+      port: Number(els.fieldPort.value) || 22,
+      username: userVal,
+      credentialId: els.fieldCredential?.value || '',
+      password: els.fieldPassword.value,
+      privateKeyPath: els.fieldKeypath.value.trim(),
+      browserType: els.fieldBrowserType?.value || 'sftp',
+      startupCmd: els.fieldStartupCmd.value.trim(),
+      jumpHosts: state.editingJumpHosts.filter((h) => h.host && h.host.trim()),
+      proxy: {
+        type: els.fieldProxyType?.value || 'none',
+        host: els.fieldProxyHost?.value.trim() || '',
+        login: els.fieldProxyLogin?.value.trim() || '',
+        port: Number(els.fieldProxyPort?.value) || 22,
+        password: els.fieldProxyPass?.value || ''
+      },
+      shell: els.fieldShell.value,
+      cwd: els.fieldCwd.value.trim(),
+      fontFamily: els.fieldFont?.value || 'Consolas',
+      fontSize: Number(els.fieldFontsize?.value) || 14,
+      colorScheme: els.fieldScheme?.value || 'Current global color theme',
+      customColors: els.fieldScheme?.value === 'Custom color theme' && state.editingSessionCustomColors
+        ? { ...state.editingSessionCustomColors }
+        : undefined,
+      cursorType: state.editingSessionCursorType || undefined,
+      boldAsBright: state.editingSessionBoldAsBright !== undefined ? Boolean(state.editingSessionBoldAsBright) : undefined,
+      scrollback: Number(els.fieldScrollback?.value) || 5000,
+      cursorBlink: els.fieldCursorBlink ? Boolean(els.fieldCursorBlink.checked) : false,
+      comments: els.fieldComments?.value.trim() || '',
+      lockTitle: Boolean(els.fieldLockTitle?.checked),
+      useTabColor: Boolean(els.fieldUseTabColor?.checked),
+      tabColor: els.fieldTabColor?.value || '#2563eb',
+      specifyUser: els.chkSpecifyUser ? Boolean(els.chkSpecifyUser.checked) : true,
+      compression: els.chkCompression ? Boolean(els.chkCompression.checked) : false,
+      followFolder: els.chkFollowFolder ? Boolean(els.chkFollowFolder.checked) : true,
+      sshKeepalive: els.chkSshKeepalive ? Boolean(els.chkSshKeepalive.checked) : true
+    };
+
+    if (state.editingPresetMode) {
+      const { id, name, host, comments, ...presetFields } = session;
+      state.presets = await window.mobaApi.presets.save(wizType, presetFields);
+      closeSessionModal();
+      renderPresetsList();
+      els.statusText.textContent = `Saved default preset for ${wizType.toUpperCase()} sessions.`;
+      return;
+    }
+
+    const isEditing = Boolean(els.fieldId.value);
+    if (els.fieldSave.checked || isEditing) {
+      state.sessions = await window.mobaApi.sessions.save(session);
+      renderSessions();
+    }
+    closeSessionModal();
+    if (!isEditing) {
+      createTerminalTab(session);
+    }
+  });
+
+  // SFTP Toolbar, Follow Terminal Folder, Drag-and-Drop, and MobaTextEditor events
+  document.getElementById('btn-sftp-up').addEventListener('click', () => {
+    refreshSftpPanel(getParentPath(state.sftpPath));
+  });
+  document.getElementById('btn-sftp-home').addEventListener('click', () => {
+    refreshSftpPanel('.');
+  });
+  document.getElementById('btn-sftp-refresh').addEventListener('click', () => {
+    refreshSftpPanel(els.sftpPathInput.value);
+  });
+  els.sftpPathInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') refreshSftpPanel(els.sftpPathInput.value);
+  });
+  els.sftpFilterInput.addEventListener('input', renderSftpEntries);
+  els.chkSftpFollow.addEventListener('change', (e) => {
+    state.followTerminalFolder = e.target.checked;
+  });
+
+  document.getElementById('btn-sftp-upload').addEventListener('click', async () => {
+    if (!state.activeTabId || state.activeTabId === HOME_TAB_ID) return;
+    await window.mobaApi.sftp.upload(state.activeTabId, state.sftpPath);
+    refreshSftpPanel(state.sftpPath);
+  });
+
+  document.getElementById('btn-sftp-mkdir').addEventListener('click', async () => {
+    if (!state.activeTabId || state.activeTabId === HOME_TAB_ID) return;
+    const name = prompt('New folder name:');
+    if (!name) return;
+    const target = joinTargetPath(state.sftpPath, name);
+    await window.mobaApi.sftp.mkdir(state.activeTabId, target);
+    refreshSftpPanel(state.sftpPath);
+  });
+
+  document.getElementById('btn-sftp-newfile').addEventListener('click', () => {
+    if (!state.activeTabId || state.activeTabId === HOME_TAB_ID) return;
+    const name = prompt('New file name:', 'notes.txt');
+    if (!name) return;
+    const target = joinTargetPath(state.sftpPath, name);
+    openFileInEditor(target, true);
+  });
+
+  els.sftpDropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    els.sftpDropOverlay.classList.remove('hidden');
+  });
+  els.sftpDropzone.addEventListener('dragleave', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    els.sftpDropOverlay.classList.add('hidden');
+  });
+  els.sftpDropzone.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    els.sftpDropOverlay.classList.add('hidden');
+    if (!state.activeTabId || state.activeTabId === HOME_TAB_ID) return;
+    const files = [...(e.dataTransfer?.files || [])].map((f) => f.path).filter(Boolean);
+    if (files.length > 0) {
+      els.sftpStatus.textContent = `Uploading ${files.length} file(s)...`;
+      await window.mobaApi.sftp.uploadPaths(state.activeTabId, state.sftpPath, files);
+      refreshSftpPanel(state.sftpPath);
+    }
+  });
+
+  document.getElementById('btn-editor-close').addEventListener('click', closeEditorModal);
+  document.getElementById('btn-editor-cancel').addEventListener('click', closeEditorModal);
+  document.getElementById('btn-editor-save').addEventListener('click', saveEditorFile);
+
+  let resizing = false;
+  els.sidebarResizer.addEventListener('mousedown', () => { resizing = true; });
+  window.addEventListener('mousemove', (e) => {
+    if (!resizing) return;
+    const width = Math.min(500, Math.max(190, e.clientX));
+    els.sidebar.style.width = `${width}px`;
+    els.quickConnectPane.style.width = `${width}px`;
+    fitAllVisible();
+  });
+  window.addEventListener('mouseup', () => { resizing = false; });
+  window.addEventListener('resize', fitAllVisible);
+
+  window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && e.key.toLowerCase() === 's' && !els.editorModal.classList.contains('hidden')) {
+      e.preventDefault();
+      saveEditorFile();
+    } else if (e.ctrlKey && e.key.toLowerCase() === 't') {
+      e.preventDefault();
+      openQuickLocal();
+    } else if (e.ctrlKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      setFindBarVisible(true);
+    } else if (e.ctrlKey && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      toggleSidebar();
+    }
+  });
+
+  window.mobaApi.term.onData(({ tabId, data }) => {
+    const tab = getTab(tabId);
+    if (!tab) return;
+    let out = data;
+    const hlMode = state.settings?.syntaxHighlight || 'standard';
+    if (hlMode !== 'none' && typeof out === 'string' && out.length > 2 && !out.includes('\x1b')) {
+      if (hlMode === 'standard') {
+        out = out
+          .replace(/\b(ERROR|FAILED|FATAL|CRITICAL)\b/gi, '\x1b[1;31m$1\x1b[0m')
+          .replace(/\b(WARNING|WARN)\b/gi, '\x1b[1;33m$1\x1b[0m')
+          .replace(/\b(OK|SUCCESS|CONNECTED)\b/g, '\x1b[1;32m$1\x1b[0m');
+      } else if (hlMode === 'shell') {
+        out = out.replace(/\b(if|then|else|fi|for|do|done|while|case|esac|function|export|sudo)\b/g, '\x1b[1;36m$1\x1b[0m');
+      } else if (hlMode === 'cisco') {
+        out = out
+          .replace(/\b(interface|ip address|router|vlan|switchport|permit|spanning-tree)\b/gi, '\x1b[1;36m$1\x1b[0m')
+          .replace(/\b(shutdown|deny|down|err-disabled)\b/gi, '\x1b[1;31m$1\x1b[0m')
+          .replace(/\b(up|connected)\b/gi, '\x1b[1;32m$1\x1b[0m');
+      } else if (hlMode === 'perl') {
+        out = out.replace(/\b(my|sub|use|strict|warnings|foreach|return|print|package)\b/g, '\x1b[1;35m$1\x1b[0m');
+      } else if (hlMode === 'sql') {
+        out = out.replace(/\b(SELECT|FROM|WHERE|INSERT|INTO|UPDATE|DELETE|JOIN|LEFT|INNER|GROUP BY|ORDER BY|LIMIT)\b/gi, '\x1b[1;34m$1\x1b[0m');
+      }
+    }
+    tab.term.write(out);
+  });
+
+  window.mobaApi.term.onStatus(({ tabId, status, label, cwd }) => {
+    const tab = getTab(tabId);
+    if (!tab) return;
+    const prevStatus = tab.status;
+    tab.status = status;
+    tab.statusLabel = label;
+    if (cwd) tab.sftpPath = cwd;
+    if (status === 'connected' && prevStatus !== 'connected' && tab.type === 'ssh') {
+      maybeSaveSessionPassword(tab.sessionConfig);
+    }
+    if (status === 'error' && prevStatus !== 'error') {
+      tab.term.write('\x1b[33mPress R to reconnect session\x1b[0m\r\n');
+    }
+    if (status !== prevStatus) {
+      renderSessions();
+    }
+    if (tabId === state.activeTabId) {
+      updateStatusBar();
+      refreshSftpPanel(tab.sftpPath);
+    }
+  });
+
+  window.mobaApi.term.onCwd(({ tabId, cwd }) => {
+    const tab = getTab(tabId);
+    if (!tab || !cwd) return;
+    tab.sftpPath = cwd;
+    if (tabId === state.activeTabId && state.followTerminalFolder && tab.followFolder !== false) {
+      refreshSftpPanel(cwd);
+    }
+  });
+
+  window.mobaApi.term.onExit(({ tabId, exitCode }) => {
+    const tab = getTab(tabId);
+    if (!tab) return;
+    tab.status = 'idle';
+    tab.statusLabel = `Exited (${exitCode})`;
+    tab.term.write(`\r\n\x1b[90m[Session ended (code ${exitCode})]\x1b[0m\r\n\x1b[33mPress R to reconnect session\x1b[0m\r\n`);
+    renderSessions();
+    if (tabId === state.activeTabId) updateStatusBar();
+  });
+}
+
+async function init() {
+  setupEvents();
+  state.settings = await window.mobaApi.settings.get();
+  state.presets = await window.mobaApi.presets.get();
+  applyGlobalUiSettings();
+  state.credStatus = await window.mobaApi.credentials.status();
+  state.sessions = await window.mobaApi.sessions.list();
+  state.folders = await window.mobaApi.folders.list();
+  state.folderIcons = await window.mobaApi.folders.icons();
+  state.customIcons = await window.mobaApi.customIcons.list();
+  state.credentials = state.credStatus.unlocked ? await window.mobaApi.credentials.list() : [];
+
+  renderSessions();
+  renderTabs();
+  updateStatusBar();
+  drawCpuSparkline();
+  pollRemoteMonitor();
+  setInterval(pollRemoteMonitor, 3000);
+
+  if (state.credStatus?.hasMasterPassword && !state.credStatus?.unlocked) {
+    openMasterPassModal('unlock');
+  }
+}
+
+init();
