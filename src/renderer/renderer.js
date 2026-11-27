@@ -4692,16 +4692,28 @@ function setupEvents() {
 
   document.getElementById('btn-sftp-mkdir').addEventListener('click', async () => {
     if (!state.activeTabId || state.activeTabId === HOME_TAB_ID) return;
-    const name = prompt('New folder name:');
+    const name = await askInputModal({
+      title: 'Create New Folder',
+      label: 'Folder name:',
+      defaultValue: 'new_folder'
+    });
     if (!name) return;
-    const target = joinTargetPath(state.sftpPath, name);
-    await window.mobaApi.sftp.mkdir(state.activeTabId, target);
-    refreshSftpPanel(state.sftpPath);
+    try {
+      const target = joinTargetPath(state.sftpPath, name);
+      await window.mobaApi.sftp.mkdir(state.activeTabId, target);
+      refreshSftpPanel(state.sftpPath);
+    } catch (err) {
+      els.sftpStatus.textContent = `Create folder failed: ${err.message}`;
+    }
   });
 
-  document.getElementById('btn-sftp-newfile').addEventListener('click', () => {
+  document.getElementById('btn-sftp-newfile').addEventListener('click', async () => {
     if (!state.activeTabId || state.activeTabId === HOME_TAB_ID) return;
-    const name = prompt('New file name:', 'notes.txt');
+    const name = await askInputModal({
+      title: 'Create New File',
+      label: 'File name:',
+      defaultValue: 'notes.txt'
+    });
     if (!name) return;
     const target = joinTargetPath(state.sftpPath, name);
     openFileInEditor(target, true);
