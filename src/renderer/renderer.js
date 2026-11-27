@@ -398,6 +398,20 @@ function askInputModal({ title = 'Input', label = 'Value', defaultValue = '', pl
 
 const CLOSE_OTHER_TABS_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none"><path d="M1.8 5.5c0-.83.67-1.5 1.5-1.5h4.9c.83 0 1.5.67 1.5 1.5v6H3.3c-.83 0-1.5-.67-1.5-1.5v-4.5Z" stroke="#94a3b8" stroke-width="1.3"/><path d="M5.8 2.5h5.4c.83 0 1.5.67 1.5 1.5v3.2" stroke="#fb923c" stroke-width="1.3" stroke-linecap="round"/><path d="M10.6 9.6l3.8 3.8M14.4 9.6l-3.8 3.8" stroke="#f87171" stroke-width="1.6" stroke-linecap="round"/></svg>';
 
+let draggedTabId = null;
+
+function cycleActiveTab(step) {
+  const openIds = [
+    ...(state.homeTabOpen ? [HOME_TAB_ID] : []),
+    ...state.tabs.map((t) => t.id)
+  ];
+  if (openIds.length <= 1) return;
+  const curIdx = openIds.indexOf(state.activeTabId);
+  const baseIdx = curIdx >= 0 ? curIdx : 0;
+  const nextIdx = (baseIdx + step + openIds.length) % openIds.length;
+  activateTab(openIds[nextIdx]);
+}
+
 function renderTabs() {
   els.tabList.innerHTML = '';
   if (state.tabs.length === 0) {
@@ -422,6 +436,15 @@ function renderTabs() {
       }
     });
     if (canCloseHome) {
+      homeEl.addEventListener('mousedown', (e) => {
+        if (e.button === 1) e.preventDefault();
+      });
+      homeEl.addEventListener('auxclick', (e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          closeTab(HOME_TAB_ID);
+        }
+      });
       homeEl.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         showContextMenu(e.clientX, e.clientY, [
@@ -448,6 +471,8 @@ function renderTabs() {
   state.tabs.forEach((tab) => {
     const el = document.createElement('div');
     el.className = `tab ${tab.id === state.activeTabId ? 'active' : ''}`;
+    el.draggable = true;
+    el.dataset.tabId = tab.id;
     if (tab.sessionConfig?.useTabColor && tab.sessionConfig?.tabColor) {
       el.style.borderTop = `2px solid ${tab.sessionConfig.tabColor}`;
     }
@@ -464,6 +489,65 @@ function renderTabs() {
       } else {
         activateTab(tab.id);
       }
+    });
+    el.addEventListener('mousedown', (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+    el.addEventListener('auxclick', (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        closeTab(tab.id);
+      }
+    });
+    el.addEventListener('dragstart', (e) => {
+      if (e.target.classList?.contains('tab-close')) {
+        e.preventDefault();
+        return;
+      }
+      draggedTabId = tab.id;
+      el.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('application/x-novax-tab', tab.id);
+      }
+    });
+    el.addEventListener('dragend', () => {
+      draggedTabId = null;
+      els.tabList.querySelectorAll('.tab').forEach((tEl) => {
+        tEl.classList.remove('dragging', 'drag-over-left', 'drag-over-right');
+      });
+    });
+    el.addEventListener('dragover', (e) => {
+      if (!draggedTabId || draggedTabId === tab.id) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      const rect = el.getBoundingClientRect();
+      const isLeft = e.clientX < rect.left + rect.width / 2;
+      el.classList.toggle('drag-over-left', isLeft);
+      el.classList.toggle('drag-over-right', !isLeft);
+    });
+    el.addEventListener('dragleave', () => {
+      el.classList.remove('drag-over-left', 'drag-over-right');
+    });
+    el.addEventListener('drop', (e) => {
+      if (!draggedTabId || draggedTabId === tab.id) return;
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const isLeft = e.clientX < rect.left + rect.width / 2;
+      el.classList.remove('drag-over-left', 'drag-over-right');
+      const fromIdx = state.tabs.findIndex((t) => t.id === draggedTabId);
+      if (fromIdx < 0) return;
+      const [moved] = state.tabs.splice(fromIdx, 1);
+      const targetIdx = state.tabs.findIndex((t) => t.id === tab.id);
+      if (targetIdx < 0) {
+        state.tabs.push(moved);
+      } else {
+        state.tabs.splice(isLeft ? targetIdx : targetIdx + 1, 0, moved);
+      }
+      draggedTabId = null;
+      persistLastOpenSessions();
+      if (state.splitMode !== 'single') activateTab(state.activeTabId);
+      else renderTabs();
     });
     el.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -913,6 +997,17 @@ function createTerminalTab(session, skipActivate = false) {
   term.loadAddon(searchAddon);
   term.loadAddon(webLinksAddon);
   term.open(hostEl);
+
+  // Let app-level tab & UI shortcuts bypass xterm.js
+  term.attachCustomKeyEventHandler((e) => {
+    if (e.ctrlKey && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (e.key === 'Tab' || (!e.shiftKey && (k === 'w' || k === 't' || k === 'f' || k === 'b'))) {
+        return false;
+      }
+    }
+    return true;
+  });
 
   // Copy on Select (authentic MobaXterm terminal selection copy)
   term.onSelectionChange(() => {
@@ -4266,20 +4361,33 @@ function setupEvents() {
   window.addEventListener('resize', fitAllVisible);
 
   window.addEventListener('keydown', (e) => {
-    if (e.ctrlKey && e.key.toLowerCase() === 's' && !els.editorModal.classList.contains('hidden')) {
+    if (!e.ctrlKey || e.altKey) return;
+    const key = e.key.toLowerCase();
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      e.stopPropagation();
+      cycleActiveTab(e.shiftKey ? -1 : 1);
+    } else if (!e.shiftKey && key === 'w') {
+      e.preventDefault();
+      e.stopPropagation();
+      const hasOpenModal = Boolean(document.querySelector('.modal-backdrop:not(.hidden)'));
+      if (!hasOpenModal && state.activeTabId) {
+        closeTab(state.activeTabId);
+      }
+    } else if (!e.shiftKey && key === 's' && !els.editorModal.classList.contains('hidden')) {
       e.preventDefault();
       saveEditorFile();
-    } else if (e.ctrlKey && e.key.toLowerCase() === 't') {
+    } else if (!e.shiftKey && key === 't') {
       e.preventDefault();
       openQuickLocal();
-    } else if (e.ctrlKey && e.key.toLowerCase() === 'f') {
+    } else if (!e.shiftKey && key === 'f') {
       e.preventDefault();
       setFindBarVisible(true);
-    } else if (e.ctrlKey && e.key.toLowerCase() === 'b') {
+    } else if (!e.shiftKey && key === 'b') {
       e.preventDefault();
       toggleSidebar();
     }
-  });
+  }, true);
 
   window.mobaApi.term.onData(({ tabId, data }) => {
     const tab = getTab(tabId);

@@ -221,6 +221,18 @@ html, body {
   z-index: 2;
 }
 
+.tab.dragging {
+  opacity: 0.45;
+}
+
+.tab.drag-over-left {
+  box-shadow: inset 2px 0 0 #38bdf8;
+}
+
+.tab.drag-over-right {
+  box-shadow: inset -2px 0 0 #38bdf8;
+}
+
 .tab-icon {
   font-size: 12px;
   display: inline-flex;
