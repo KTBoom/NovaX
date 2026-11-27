@@ -2889,6 +2889,10 @@ app.whenReady().then(() => {
     } catch {}
   };
 
+  const emitSftpProgress = (tabId, payload) => {
+    sendToRenderer('sftp:progress', { tabId, ...payload });
+  };
+
   ipcMain.handle('sftp:upload', async (_event, { tabId, remoteDir }) => {
     const pick = await dialog.showOpenDialog(mainWindow, {
       title: 'Upload file(s) to current directory',
@@ -2896,68 +2900,219 @@ app.whenReady().then(() => {
     });
     if (pick.canceled || !pick.filePaths.length) return { canceled: true };
 
+    const totalFiles = pick.filePaths.length;
     if (isLocalTab(tabId)) {
       const destDir = remoteDir && fs.existsSync(remoteDir) ? remoteDir : os.homedir();
-      for (const localPath of pick.filePaths) {
-        fs.copyFileSync(localPath, path.join(destDir, path.basename(localPath)));
-      }
-      return { ok: true, count: pick.filePaths.length };
+      pick.filePaths.forEach((localPath, idx) => {
+        const name = path.basename(localPath);
+        emitSftpProgress(tabId, {
+          direction: 'upload',
+          fileName: totalFiles > 1 ? `(${idx + 1}/${totalFiles}) ${name}` : name,
+          pct: Math.round(((idx + 1) / totalFiles) * 100),
+          done: idx + 1 === totalFiles
+        });
+        fs.copyFileSync(localPath, path.join(destDir, name));
+      });
+      return { ok: true, count: totalFiles };
     }
 
     const sftp = await getSftp(tabId);
-    for (const localPath of pick.filePaths) {
-      const remotePath = path.posix.join(remoteDir || '/', path.basename(localPath));
+    for (let i = 0; i < totalFiles; i++) {
+      const localPath = pick.filePaths[i];
+      const name = path.basename(localPath);
+      const label = totalFiles > 1 ? `(${i + 1}/${totalFiles}) ${name}` : name;
+      const remotePath = path.posix.join(remoteDir || '/', name);
+      let lastEmit = 0;
+      emitSftpProgress(tabId, { direction: 'upload', fileName: label, pct: 0, done: false });
       await new Promise((resolve, reject) => {
-        sftp.fastPut(localPath, remotePath, (err) => (err ? reject(err) : resolve()));
+        sftp.fastPut(localPath, remotePath, {
+          step: (transferred, _chunk, total) => {
+            const now = Date.now();
+            if (now - lastEmit < 80 && transferred < total) return;
+            lastEmit = now;
+            const pct = total > 0 ? Math.min(100, Math.round((transferred / total) * 100)) : 100;
+            emitSftpProgress(tabId, { direction: 'upload', fileName: label, transferred, total, pct, done: false });
+          }
+        }, (err) => (err ? reject(err) : resolve()));
       });
       await applyUploadPreserveDate(sftp, localPath, remotePath);
+      emitSftpProgress(tabId, { direction: 'upload', fileName: label, pct: 100, done: i + 1 === totalFiles });
     }
-    return { ok: true, count: pick.filePaths.length };
+    return { ok: true, count: totalFiles };
   });
 
   ipcMain.handle('sftp:uploadPaths', async (_event, { tabId, remoteDir, localPaths }) => {
     if (!Array.isArray(localPaths) || !localPaths.length) return { ok: false };
+    const filesOnly = localPaths.filter((p) => fs.existsSync(p) && fs.statSync(p).isFile());
+    if (!filesOnly.length) return { ok: false };
+
+    const totalFiles = filesOnly.length;
     if (isLocalTab(tabId)) {
       const destDir = remoteDir && fs.existsSync(remoteDir) ? remoteDir : os.homedir();
-      for (const localPath of localPaths) {
-        if (fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
-          fs.copyFileSync(localPath, path.join(destDir, path.basename(localPath)));
-        }
-      }
-      return { ok: true, count: localPaths.length };
+      filesOnly.forEach((localPath, idx) => {
+        const name = path.basename(localPath);
+        fs.copyFileSync(localPath, path.join(destDir, name));
+        emitSftpProgress(tabId, {
+          direction: 'upload',
+          fileName: totalFiles > 1 ? `(${idx + 1}/${totalFiles}) ${name}` : name,
+          pct: Math.round(((idx + 1) / totalFiles) * 100),
+          done: idx + 1 === totalFiles
+        });
+      });
+      return { ok: true, count: totalFiles };
     }
 
     const sftp = await getSftp(tabId);
-    for (const localPath of localPaths) {
-      if (fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
-        const remotePath = path.posix.join(remoteDir || '/', path.basename(localPath));
-        await new Promise((resolve, reject) => {
-          sftp.fastPut(localPath, remotePath, (err) => (err ? reject(err) : resolve()));
-        });
-        await applyUploadPreserveDate(sftp, localPath, remotePath);
-      }
+    for (let i = 0; i < totalFiles; i++) {
+      const localPath = filesOnly[i];
+      const name = path.basename(localPath);
+      const label = totalFiles > 1 ? `(${i + 1}/${totalFiles}) ${name}` : name;
+      const remotePath = path.posix.join(remoteDir || '/', name);
+      let lastEmit = 0;
+      emitSftpProgress(tabId, { direction: 'upload', fileName: label, pct: 0, done: false });
+      await new Promise((resolve, reject) => {
+        sftp.fastPut(localPath, remotePath, {
+          step: (transferred, _chunk, total) => {
+            const now = Date.now();
+            if (now - lastEmit < 80 && transferred < total) return;
+            lastEmit = now;
+            const pct = total > 0 ? Math.min(100, Math.round((transferred / total) * 100)) : 100;
+            emitSftpProgress(tabId, { direction: 'upload', fileName: label, transferred, total, pct, done: false });
+          }
+        }, (err) => (err ? reject(err) : resolve()));
+      });
+      await applyUploadPreserveDate(sftp, localPath, remotePath);
+      emitSftpProgress(tabId, { direction: 'upload', fileName: label, pct: 100, done: i + 1 === totalFiles });
     }
-    return { ok: true, count: localPaths.length };
+    return { ok: true, count: totalFiles };
   });
 
   ipcMain.handle('sftp:download', async (_event, { tabId, remotePath, fileName }) => {
+    const baseName = fileName || path.basename(remotePath);
     const save = await dialog.showSaveDialog(mainWindow, {
       title: 'Save file as...',
-      defaultPath: fileName || path.basename(remotePath)
+      defaultPath: baseName
     });
     if (save.canceled || !save.filePath) return { canceled: true };
 
     if (isLocalTab(tabId)) {
+      emitSftpProgress(tabId, { direction: 'download', fileName: baseName, pct: 0, done: false });
       fs.copyFileSync(remotePath, save.filePath);
+      emitSftpProgress(tabId, { direction: 'download', fileName: baseName, pct: 100, done: true });
       return { ok: true, localPath: save.filePath };
     }
 
     const sftp = await getSftp(tabId);
+    let lastEmit = 0;
+    emitSftpProgress(tabId, { direction: 'download', fileName: baseName, pct: 0, done: false });
     await new Promise((resolve, reject) => {
-      sftp.fastGet(remotePath, save.filePath, (err) => (err ? reject(err) : resolve()));
+      sftp.fastGet(remotePath, save.filePath, {
+        step: (transferred, _chunk, total) => {
+          const now = Date.now();
+          if (now - lastEmit < 80 && transferred < total) return;
+          lastEmit = now;
+          const pct = total > 0 ? Math.min(100, Math.round((transferred / total) * 100)) : 100;
+          emitSftpProgress(tabId, { direction: 'download', fileName: baseName, transferred, total, pct, done: false });
+        }
+      }, (err) => (err ? reject(err) : resolve()));
     });
     await applyDownloadPreserveDate(sftp, remotePath, save.filePath);
+    emitSftpProgress(tabId, { direction: 'download', fileName: baseName, pct: 100, done: true });
     return { ok: true, localPath: save.filePath };
+  });
+
+  ipcMain.handle('sftp:downloadFolder', async (_event, { tabId, remotePath, folderName }) => {
+    const pick = await dialog.showOpenDialog(mainWindow, {
+      title: `Select destination folder for "${folderName || path.posix.basename(remotePath)}"`,
+      properties: ['openDirectory', 'createDirectory']
+    });
+    if (pick.canceled || !pick.filePaths.length) return { canceled: true };
+
+    const safeName = folderName || path.posix.basename(remotePath) || 'folder';
+    const destRoot = path.join(pick.filePaths[0], safeName);
+    fs.mkdirSync(destRoot, { recursive: true });
+
+    if (isLocalTab(tabId)) {
+      emitSftpProgress(tabId, { direction: 'download', fileName: `${safeName}/`, pct: 0, done: false });
+      fs.cpSync(remotePath, destRoot, { recursive: true });
+      emitSftpProgress(tabId, { direction: 'download', fileName: `${safeName}/`, pct: 100, done: true });
+      return { ok: true, localDir: destRoot, fileCount: 1 };
+    }
+
+    const sftp = await getSftp(tabId);
+    const filesToGet = [];
+    const dirsToMake = [destRoot];
+
+    const walkRemote = async (curRemote, curLocal) => {
+      const entries = await new Promise((resolve, reject) => {
+        sftp.readdir(curRemote, (err, list) => (err ? reject(err) : resolve(list || [])));
+      });
+      for (const item of entries) {
+        if (!item.filename || item.filename === '.' || item.filename === '..') continue;
+        const nextRemote = curRemote === '/' ? `/${item.filename}` : `${curRemote}/${item.filename}`;
+        const nextLocal = path.join(curLocal, item.filename);
+        const isDir = Boolean(item.longname && item.longname.startsWith('d'));
+        const isLink = Boolean(item.longname && item.longname.startsWith('l'));
+        if (isDir) {
+          dirsToMake.push(nextLocal);
+          await walkRemote(nextRemote, nextLocal);
+        } else if (!isLink) {
+          filesToGet.push({ remote: nextRemote, local: nextLocal, name: item.filename });
+        }
+      }
+    };
+
+    emitSftpProgress(tabId, { direction: 'download', fileName: `Scanning ${safeName}/...`, pct: 0, done: false });
+    await walkRemote(remotePath, destRoot);
+    for (const d of dirsToMake) fs.mkdirSync(d, { recursive: true });
+
+    const totalFiles = filesToGet.length;
+    if (totalFiles === 0) {
+      emitSftpProgress(tabId, { direction: 'download', fileName: `${safeName}/ (empty)`, pct: 100, done: true });
+      return { ok: true, localDir: destRoot, fileCount: 0 };
+    }
+
+    for (let i = 0; i < totalFiles; i++) {
+      const f = filesToGet[i];
+      const label = `(${i + 1}/${totalFiles}) ${f.name}`;
+      let lastEmit = 0;
+      const basePct = (i / totalFiles) * 100;
+      const slicePct = 100 / totalFiles;
+      emitSftpProgress(tabId, { direction: 'download', fileName: label, pct: Math.round(basePct), done: false });
+      await new Promise((resolve, reject) => {
+        sftp.fastGet(f.remote, f.local, {
+          step: (transferred, _chunk, total) => {
+            const now = Date.now();
+            if (now - lastEmit < 80 && transferred < total) return;
+            lastEmit = now;
+            const fileFrac = total > 0 ? transferred / total : 1;
+            const pct = Math.min(100, Math.round(basePct + fileFrac * slicePct));
+            emitSftpProgress(tabId, { direction: 'download', fileName: label, pct, done: false });
+          }
+        }, (err) => (err ? reject(err) : resolve()));
+      });
+      await applyDownloadPreserveDate(sftp, f.remote, f.local);
+    }
+
+    emitSftpProgress(tabId, { direction: 'download', fileName: `${safeName}/ (${totalFiles} files)`, pct: 100, done: true });
+    return { ok: true, localDir: destRoot, fileCount: totalFiles };
+  });
+
+  ipcMain.handle('sftp:chmod', async (_event, { tabId, remotePath, mode }) => {
+    const cleanMode = String(mode || '').trim();
+    if (!/^[0-7]{3,4}$/.test(cleanMode)) {
+      throw new Error('Invalid octal permission (use 3 or 4 digits, e.g. 755 or 644).');
+    }
+    const numericMode = parseInt(cleanMode, 8);
+    if (isLocalTab(tabId)) {
+      fs.chmodSync(remotePath, numericMode);
+      return { ok: true, mode: cleanMode };
+    }
+    const sftp = await getSftp(tabId);
+    await new Promise((resolve, reject) => {
+      sftp.chmod(remotePath, numericMode, (err) => (err ? reject(err) : resolve()));
+    });
+    return { ok: true, mode: cleanMode };
   });
 
   ipcMain.handle('sftp:readFile', async (_event, { tabId, remotePath }) => {

@@ -93,6 +93,14 @@ contextBridge.exposeInMainWorld('mobaApi', {
     uploadPaths: (tabId, remoteDir, localPaths) =>
       ipcRenderer.invoke('sftp:uploadPaths', { tabId, remoteDir, localPaths }),
     download: (tabId, remotePath, fileName) => ipcRenderer.invoke('sftp:download', { tabId, remotePath, fileName }),
+    downloadFolder: (tabId, remotePath, folderName) =>
+      ipcRenderer.invoke('sftp:downloadFolder', { tabId, remotePath, folderName }),
+    chmod: (tabId, remotePath, mode) => ipcRenderer.invoke('sftp:chmod', { tabId, remotePath, mode }),
+    onProgress: (cb) => {
+      const listener = (_e, payload) => cb(payload);
+      ipcRenderer.on('sftp:progress', listener);
+      return () => ipcRenderer.removeListener('sftp:progress', listener);
+    },
     readFile: (tabId, remotePath) => ipcRenderer.invoke('sftp:readFile', { tabId, remotePath }),
     writeFile: (tabId, remotePath, content) =>
       ipcRenderer.invoke('sftp:writeFile', { tabId, remotePath, content }),

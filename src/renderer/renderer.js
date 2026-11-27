@@ -2875,6 +2875,17 @@ function formatSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function permsStringToOctal(perms) {
+  const s = String(perms || '').trim();
+  if (s.length < 10) return '644';
+  const bit = (ch, expected) => (ch === expected ? 1 : 0);
+  const triplet = (r, w, x) => (bit(r, 'r') * 4) + (bit(w, 'w') * 2) + ((x === 'x' || x === 's' || x === 't') ? 1 : 0);
+  const u = triplet(s[1], s[2], s[3]);
+  const g = triplet(s[4], s[5], s[6]);
+  const o = triplet(s[7], s[8], s[9]);
+  return `${u}${g}${o}`;
+}
+
 function joinTargetPath(basePath, childName) {
   if (basePath.includes('\\') || /^[A-Za-z]:/.test(basePath)) {
     return basePath.endsWith('\\') ? `${basePath}${childName}` : `${basePath}\\${childName}`;
@@ -2910,6 +2921,7 @@ function renderSftpEntries() {
   for (const item of filtered) {
     const row = document.createElement('div');
     row.className = 'sftp-row';
+    if (item.perms) row.title = `${item.name} (${item.perms})`;
     const icon = item.isDir ? '&#128193;' : '&#128196;';
     row.innerHTML = `
       <span class="sftp-name ${item.isDir ? 'dir' : ''}"></span>
@@ -2955,6 +2967,20 @@ function renderSftpEntries() {
           label: 'Open folder',
           onClick: () => refreshSftpPanel(fullPath)
         });
+        menuItems.push({
+          icon: '<span style="color:#4ade80">&#128229;</span>',
+          label: 'Download folder...',
+          onClick: async () => {
+            try {
+              const res = await window.mobaApi.sftp.downloadFolder(active.id, fullPath, item.name);
+              if (res?.ok) {
+                els.sftpStatus.textContent = `Downloaded ${item.name}/ (${res.fileCount} file${res.fileCount === 1 ? '' : 's'})`;
+              }
+            } catch (err) {
+              els.sftpStatus.textContent = `Folder download failed: ${err.message}`;
+            }
+          }
+        });
       } else {
         menuItems.push({
           icon: '<span style="color:#60a5fa">&#128221;</span>',
@@ -2964,10 +2990,41 @@ function renderSftpEntries() {
         menuItems.push({
           icon: '<span style="color:#4ade80">&#128229;</span>',
           label: 'Download file...',
-          onClick: () => window.mobaApi.sftp.download(active.id, fullPath, item.name)
+          onClick: async () => {
+            try {
+              await window.mobaApi.sftp.download(active.id, fullPath, item.name);
+            } catch (err) {
+              els.sftpStatus.textContent = `Download failed: ${err.message}`;
+            }
+          }
         });
       }
       menuItems.push({ sep: true });
+      if (state.sftpMode === 'sftp') {
+        menuItems.push({
+          icon: '<span style="color:#fbbf24">&#128274;</span>',
+          label: 'Change permissions (chmod)...',
+          onClick: async () => {
+            const curOctal = permsStringToOctal(item.perms) || (item.isDir ? '755' : '644');
+            const nextMode = await askInputModal({
+              title: `Change permissions — ${item.name}`,
+              label: `Octal mode (current: ${item.perms || curOctal}):`,
+              defaultValue: curOctal,
+              placeholder: 'e.g. 755 or 644'
+            });
+            if (!nextMode) return;
+            try {
+              const res = await window.mobaApi.sftp.chmod(active.id, fullPath, nextMode.trim());
+              if (res?.ok) {
+                await refreshSftpPanel(state.sftpPath);
+                els.sftpStatus.textContent = `chmod ${res.mode} applied to ${item.name}`;
+              }
+            } catch (err) {
+              els.sftpStatus.textContent = `chmod failed: ${err.message}`;
+            }
+          }
+        });
+      }
       menuItems.push({
         icon: '<span style="color:#93c5fd">&#9998;</span>',
         label: 'Rename...',
@@ -4444,6 +4501,36 @@ function setupEvents() {
     tab.sftpPath = cwd;
     if (tabId === state.activeTabId && state.followTerminalFolder && tab.followFolder !== false) {
       refreshSftpPanel(cwd);
+    }
+  });
+
+  let sftpProgressHideTimer = null;
+  window.mobaApi.sftp.onProgress?.(({ tabId, direction, fileName, pct, done }) => {
+    if (tabId && tabId !== state.activeTabId) return;
+    const wrap = document.getElementById('sftp-progress-wrap');
+    const lbl = document.getElementById('sftp-progress-label');
+    const pctEl = document.getElementById('sftp-progress-pct');
+    const fill = document.getElementById('sftp-progress-fill');
+    if (!wrap || !lbl || !pctEl || !fill) return;
+
+    if (sftpProgressHideTimer) {
+      clearTimeout(sftpProgressHideTimer);
+      sftpProgressHideTimer = null;
+    }
+    const safePct = Math.max(0, Math.min(100, Number(pct) || 0));
+    const arrow = direction === 'upload' ? '↑' : '↓';
+    wrap.classList.remove('hidden');
+    lbl.textContent = `${arrow} ${fileName || 'Transferring...'}`;
+    pctEl.textContent = `${safePct}%`;
+    fill.style.width = `${safePct}%`;
+    fill.classList.toggle('done', Boolean(done));
+
+    if (done) {
+      sftpProgressHideTimer = setTimeout(() => {
+        wrap.classList.add('hidden');
+        fill.style.width = '0%';
+        fill.classList.remove('done');
+      }, 1800);
     }
   });
 
