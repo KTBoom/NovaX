@@ -5131,7 +5131,7 @@ function setupEvents() {
   document.getElementById('btn-toggle-split').addEventListener('click', () => {
     els.splitPopover.classList.toggle('hidden');
   });
-  document.querySelectorAll('.split-opt').forEach((btn) => {
+  document.querySelectorAll('.split-opt[data-split-mode]').forEach((btn) => {
     btn.addEventListener('click', () => setSplitMode(btn.dataset.splitMode));
   });
 
@@ -5140,7 +5140,6 @@ function setupEvents() {
     else enterMultiExecMode();
   });
   document.getElementById('btn-tunnels')?.addEventListener('click', openTunnelsModal);
-  document.getElementById('btn-ssh-keys')?.addEventListener('click', () => openSshKeysModal('keys'));
   document.getElementById('btn-ssh-keys-close')?.addEventListener('click', closeSshKeysModal);
   document.querySelectorAll('.ssh-keys-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchSshKeysTab(btn.dataset.skTab));
@@ -6573,7 +6572,7 @@ function buildCommandPaletteItems() {
     { icon: '&#10133;', title: 'New Session...', sub: 'Open Session Settings wizard (SSH / Telnet / SFTP)', keywords: 'new session ssh telnet sftp', run: () => openSessionModal(null, 'ssh') },
     { icon: '&#128421;', title: 'New Local Terminal', sub: 'Ctrl+T • Open local PowerShell/CMD tab', keywords: 'local terminal shell powershell cmd', run: () => openQuickLocal() },
     { icon: '&#128279;', title: 'Open SSH Tunneling Manager', sub: 'Manage Local (-L), Remote (-R), and SOCKS5 (-D) tunnels', keywords: 'tunnel tunneling port forward socks5', run: () => openTunnelsModal() },
-    { icon: '&#128273;', title: 'SSH Key Generator & Deploy (ssh-copy-id)', sub: 'Generate Ed25519/RSA/ECDSA keys and deploy to servers in 1 click', keywords: 'ssh key keygen ssh-copy-id deploy ed25519 rsa public key', run: () => openSshKeysModal('keys') },
+    { icon: '&#128273;', title: 'Tools: SSH Keys (Generate & Deploy)', sub: 'Generate Ed25519/RSA/ECDSA keys and deploy to servers in 1 click', keywords: 'ssh key keygen ssh-copy-id deploy ed25519 rsa public key', run: () => openSshKeysModal('keys') },
     { icon: '&#128279;', title: 'New SSH Tunnel...', sub: 'Create a new SSH port forwarding tunnel', keywords: 'new tunnel create port forward', run: () => openTunnelEditorModal(null) },
     { icon: '&#9889;', title: 'New Macro...', sub: 'Save a reusable command macro', keywords: 'new macro snippet command', run: () => openSnippetModal(null) },
     {
@@ -6591,6 +6590,8 @@ function buildCommandPaletteItems() {
     { icon: '&#128269;', title: 'Find in Terminal', sub: 'Ctrl+F • Search text inside active terminal', keywords: 'find search terminal', run: () => document.getElementById('btn-find')?.click() },
     { icon: '&#127912;', title: 'Customize Terminal Colors', sub: 'Open Visual Theme Gallery and live SSH preview', keywords: 'colors theme dracula tokyo nord catppuccin', run: () => openTerminalColorsModal('global') },
     { icon: '&#128273;', title: 'Manage Credentials & Passwords', sub: 'Open NovaX Credential Vault', keywords: 'credentials passwords vault master', run: () => openCredentialsModal() },
+    { icon: '&#127760;', title: 'Tools: Ping Monitor', sub: 'Live latency chart and packet loss for any host', keywords: 'network ping monitor latency packet loss', run: () => openNetToolsModal('ping') },
+    { icon: '&#127760;', title: 'Tools: DNS Lookup', sub: 'Resolve A / AAAA / CNAME / MX / NS / TXT records', keywords: 'network dns lookup resolve nslookup', run: () => openNetToolsModal('dns') },
     { icon: '&#128190;', title: 'Save Terminal Output...', sub: 'Export current terminal buffer to .log or .txt file', keywords: 'save output export log terminal buffer', run: () => saveTabOutputToFile(state.activeTabId) },
     { icon: '&#9679;', title: 'Toggle Session Logging (Current Tab)', sub: 'Start or stop automatic logging for the active terminal tab', keywords: 'log logging record start stop session', run: () => toggleTabLogging(state.activeTabId) },
     { icon: '&#128203;', title: 'Copy All Terminal Output', sub: 'Copy entire terminal scrollback buffer to clipboard', keywords: 'copy all output buffer terminal', run: () => copyTabAllOutput(state.activeTabId) },
@@ -6761,6 +6762,211 @@ function initSshKeysModalHelpers() {
   document.getElementById('btn-status-save-output')?.addEventListener('click', () => {
     saveTabOutputToFile(state.activeTabId);
   });
+  initNetToolsHelpers();
+}
+
+// Tools: Ping Monitor & DNS Lookup
+const netPing = { timer: null, running: false, busy: false, sent: 0, lost: 0, samples: [], max: 60 };
+
+function initNetToolsHelpers() {
+  const toolsPop = document.getElementById('tools-popover');
+  document.getElementById('btn-tools')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toolsPop?.classList.toggle('hidden');
+  });
+  toolsPop?.querySelectorAll('.tools-opt').forEach((opt) => {
+    opt.addEventListener('click', () => {
+      toolsPop.classList.add('hidden');
+      const tool = opt.dataset.tool;
+      if (tool === 'ssh-keys') openSshKeysModal('keys');
+      else openNetToolsModal(tool);
+    });
+  });
+  window.addEventListener('click', (e) => {
+    if (toolsPop && !toolsPop.contains(e.target) && !document.getElementById('btn-tools')?.contains(e.target)) {
+      toolsPop.classList.add('hidden');
+    }
+  });
+  document.getElementById('btn-net-close')?.addEventListener('click', closeNetToolsModal);
+  document.getElementById('net-tools-modal')?.addEventListener('click', (e) => {
+    if (e.target?.id === 'net-tools-modal') closeNetToolsModal();
+  });
+  document.querySelectorAll('.net-tab').forEach((btn) => {
+    btn.addEventListener('click', () => switchNetToolsTab(btn.dataset.netTab));
+  });
+  document.getElementById('btn-net-ping-toggle')?.addEventListener('click', () => {
+    if (netPing.running) stopNetPing();
+    else startNetPing();
+  });
+  document.getElementById('btn-net-ping-clear')?.addEventListener('click', resetNetPingStats);
+  document.getElementById('net-ping-session')?.addEventListener('change', (e) => {
+    const s = state.sessions.find((x) => x.id === e.target.value);
+    if (s?.host) document.getElementById('net-ping-host').value = s.host;
+  });
+  document.getElementById('net-ping-host')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); if (!netPing.running) startNetPing(); }
+  });
+  document.getElementById('net-ping-interval')?.addEventListener('change', () => {
+    if (netPing.running) { stopNetPing(); startNetPing(); }
+  });
+  document.getElementById('net-dns-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await runNetDnsLookup();
+  });
+}
+
+function switchNetToolsTab(name = 'ping') {
+  document.querySelectorAll('.net-tab').forEach((b) => b.classList.toggle('active', b.dataset.netTab === name));
+  document.querySelectorAll('.net-pane').forEach((p) => p.classList.toggle('active', p.id === `net-pane-${name}`));
+}
+
+function openNetToolsModal(tab = 'ping') {
+  const sel = document.getElementById('net-ping-session');
+  if (sel) {
+    sel.innerHTML = '<option value="">-- Custom host --</option>';
+    for (const s of state.sessions.filter((x) => x.host)) {
+      const opt = document.createElement('option');
+      opt.value = s.id;
+      opt.textContent = `${s.name} (${s.host})`;
+      sel.appendChild(opt);
+    }
+  }
+  switchNetToolsTab(typeof tab === 'string' ? tab : 'ping');
+  document.getElementById('net-tools-modal')?.classList.remove('hidden');
+  drawNetPingChart();
+  setTimeout(() => document.getElementById('net-ping-host')?.focus(), 20);
+}
+
+function closeNetToolsModal() {
+  stopNetPing();
+  document.getElementById('net-tools-modal')?.classList.add('hidden');
+}
+
+function resetNetPingStats() {
+  netPing.sent = 0;
+  netPing.lost = 0;
+  netPing.samples = [];
+  const log = document.getElementById('net-ping-log');
+  if (log) log.innerHTML = '';
+  renderNetPingStats();
+  drawNetPingChart();
+}
+
+function renderNetPingStats() {
+  const rtts = netPing.samples.filter((v) => v !== null);
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  const fmt = (v) => `${Math.round(v * 10) / 10} ms`;
+  set('net-st-sent', netPing.sent);
+  set('net-st-lost', netPing.lost);
+  set('net-st-loss', `${netPing.sent ? Math.round((netPing.lost / netPing.sent) * 100) : 0}%`);
+  const last = netPing.samples[netPing.samples.length - 1];
+  set('net-st-last', last === undefined ? '-' : last === null ? 'timeout' : fmt(last));
+  set('net-st-min', rtts.length ? fmt(Math.min(...rtts)) : '-');
+  set('net-st-max', rtts.length ? fmt(Math.max(...rtts)) : '-');
+  set('net-st-avg', rtts.length ? fmt(rtts.reduce((a, b) => a + b, 0) / rtts.length) : '-');
+}
+
+function drawNetPingChart() {
+  const c = document.getElementById('net-ping-chart');
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  const w = c.width;
+  const h = c.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#12141a';
+  ctx.fillRect(0, 0, w, h);
+  const data = netPing.samples;
+  const rtts = data.filter((v) => v !== null);
+  const top = Math.max(10, ...(rtts.length ? rtts : [10])) * 1.2;
+  ctx.strokeStyle = '#262a36';
+  ctx.fillStyle = '#64748b';
+  ctx.font = '10px Consolas, monospace';
+  for (let i = 0; i <= 3; i++) {
+    const y = 8 + ((h - 20) * i) / 3;
+    ctx.beginPath(); ctx.moveTo(34, y); ctx.lineTo(w, y); ctx.stroke();
+    ctx.fillText(`${Math.round(top * (1 - i / 3))}`, 2, y + 3);
+  }
+  const step = (w - 40) / (netPing.max - 1);
+  const xOf = (i) => 38 + i * step;
+  const yOf = (v) => 8 + (h - 20) * (1 - v / top);
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  let pen = false;
+  data.forEach((v, i) => {
+    if (v === null) { pen = false; return; }
+    if (!pen) { ctx.moveTo(xOf(i), yOf(v)); pen = true; } else ctx.lineTo(xOf(i), yOf(v));
+  });
+  ctx.stroke();
+  ctx.fillStyle = '#ef4444';
+  data.forEach((v, i) => { if (v === null) ctx.fillRect(xOf(i) - 2, h - 12, 4, 8); });
+}
+
+async function netPingTick() {
+  if (!netPing.running || netPing.busy) return;
+  const host = document.getElementById('net-ping-host')?.value.trim();
+  netPing.busy = true;
+  const res = await window.mobaApi.netTools.ping(host, 2000);
+  netPing.busy = false;
+  if (!netPing.running) return;
+  if (!res?.ok) {
+    stopNetPing();
+    const log = document.getElementById('net-ping-log');
+    if (log) log.insertAdjacentHTML('afterbegin', `<div class="net-log-err">${escapeHtmlSafe(res?.error || 'Ping failed')}</div>`);
+    return;
+  }
+  netPing.sent += 1;
+  const alive = Boolean(res.alive);
+  if (!alive) netPing.lost += 1;
+  netPing.samples.push(alive ? res.rtt : null);
+  if (netPing.samples.length > netPing.max) netPing.samples.shift();
+  const log = document.getElementById('net-ping-log');
+  if (log) {
+    const t = new Date().toLocaleTimeString();
+    log.insertAdjacentHTML('afterbegin', alive
+      ? `<div>[${t}] Reply from ${escapeHtmlSafe(host)}: time=${res.rtt} ms</div>`
+      : `<div class="net-log-err">[${t}] ${escapeHtmlSafe(res.error || 'Request timed out')}</div>`);
+    while (log.children.length > 200) log.lastElementChild.remove();
+  }
+  renderNetPingStats();
+  drawNetPingChart();
+}
+
+function startNetPing() {
+  const host = document.getElementById('net-ping-host')?.value.trim();
+  if (!host) {
+    document.getElementById('net-ping-host')?.focus();
+    return;
+  }
+  resetNetPingStats();
+  netPing.running = true;
+  const btn = document.getElementById('btn-net-ping-toggle');
+  if (btn) btn.innerHTML = '&#9632; Stop';
+  const every = Number(document.getElementById('net-ping-interval')?.value) || 1000;
+  netPingTick();
+  netPing.timer = setInterval(netPingTick, every);
+}
+
+function stopNetPing() {
+  netPing.running = false;
+  if (netPing.timer) clearInterval(netPing.timer);
+  netPing.timer = null;
+  const btn = document.getElementById('btn-net-ping-toggle');
+  if (btn) btn.innerHTML = '&#9654; Start';
+}
+
+async function runNetDnsLookup() {
+  const host = document.getElementById('net-dns-host')?.value.trim();
+  const out = document.getElementById('net-dns-result');
+  if (!host || !out) return;
+  out.innerHTML = '<div class="sk-empty">Looking up...</div>';
+  const res = await window.mobaApi.netTools.dns(host);
+  if (!res?.ok || !res.records?.length) {
+    out.innerHTML = `<div class="sk-empty">${escapeHtmlSafe(res?.error || 'No records found.')}</div>`;
+    return;
+  }
+  out.innerHTML = res.records.map((r) => `
+    <div class="sk-card"><div class="sk-card-info"><div class="sk-card-title"><span class="sk-type-badge">${escapeHtmlSafe(r.type)}</span><span>${escapeHtmlSafe(r.value)}</span></div></div></div>`).join('');
 }
 
 function switchSshKeysTab(tabName = 'keys') {

@@ -3811,6 +3811,72 @@ function startSshTunnel(tunnelConfig) {
     }
   });
 
+  // Network Tools: Ping Monitor & DNS Lookup
+  const isValidNetHost = (h) => /^[A-Za-z0-9]([A-Za-z0-9._:-]{0,251}[A-Za-z0-9])?$/.test(String(h || '').trim());
+
+  ipcMain.handle('netTools:ping', (_event, host, timeoutMs = 2000) => {
+    const target = String(host || '').trim();
+    if (!isValidNetHost(target)) return Promise.resolve({ ok: false, error: 'Invalid host name or IP address.' });
+    const tmo = Math.min(Math.max(Number(timeoutMs) || 2000, 500), 10000);
+    const isWin = process.platform === 'win32';
+    const args = isWin ? ['-n', '1', '-w', String(tmo), target] : ['-c', '1', '-W', String(Math.ceil(tmo / 1000)), target];
+    return new Promise((resolve) => {
+      const started = Date.now();
+      let out = '';
+      let child;
+      try {
+        child = spawn('ping', args, { windowsHide: true });
+      } catch (err) {
+        return resolve({ ok: false, error: err.message });
+      }
+      const killer = setTimeout(() => { try { child.kill(); } catch {} }, tmo + 2000);
+      child.stdout.on('data', (d) => { out += d.toString('utf8'); });
+      child.stderr.on('data', (d) => { out += d.toString('utf8'); });
+      child.on('error', (err) => {
+        clearTimeout(killer);
+        resolve({ ok: false, error: err.message });
+      });
+      child.on('close', (code) => {
+        clearTimeout(killer);
+        const replied = /ttl[=:]/i.test(out) && code === 0;
+        if (!replied) {
+          const unresolved = /could not find host|unknown host|name or service not known/i.test(out);
+          return resolve({ ok: true, alive: false, error: unresolved ? 'Host not found' : 'Request timed out' });
+        }
+        const m = out.match(/[=<]\s*(\d+(?:\.\d+)?)\s*ms/i);
+        const rtt = m ? Number(m[1]) : Date.now() - started;
+        resolve({ ok: true, alive: true, rtt });
+      });
+    });
+  });
+
+  ipcMain.handle('netTools:dns', async (_event, host) => {
+    const target = String(host || '').trim();
+    if (!isValidNetHost(target)) return { ok: false, error: 'Invalid host name or IP address.' };
+    const dnsp = require('dns').promises;
+    const result = { ok: true, host: target, records: [] };
+    const add = (type, values) => {
+      for (const v of values) result.records.push({ type, value: typeof v === 'string' ? v : JSON.stringify(v) });
+    };
+    if (net.isIP(target)) {
+      try { add('PTR', await dnsp.reverse(target)); } catch (err) { result.error = err.code || err.message; }
+      return result;
+    }
+    const jobs = [
+      ['A', () => dnsp.resolve4(target)],
+      ['AAAA', () => dnsp.resolve6(target)],
+      ['CNAME', () => dnsp.resolveCname(target)],
+      ['MX', async () => (await dnsp.resolveMx(target)).map((r) => `${r.priority} ${r.exchange}`)],
+      ['NS', () => dnsp.resolveNs(target)],
+      ['TXT', async () => (await dnsp.resolveTxt(target)).map((r) => r.join(''))]
+    ];
+    for (const [type, fn] of jobs) {
+      try { add(type, await fn()); } catch {}
+    }
+    if (!result.records.length) result.error = 'No DNS records found.';
+    return result;
+  });
+
   ipcMain.handle('sshKeys:delete', (_event, name) => {
     try {
       const sshDir = getSshKeysDir();

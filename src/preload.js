@@ -148,6 +148,10 @@ contextBridge.exposeInMainWorld('mobaApi', {
     delete: (name) => ipcRenderer.invoke('sshKeys:delete', name),
     deploy: (payload) => ipcRenderer.invoke('sshKeys:deploy', payload)
   },
+  netTools: {
+    ping: (host, timeoutMs) => ipcRenderer.invoke('netTools:ping', host, timeoutMs),
+    dns: (host) => ipcRenderer.invoke('netTools:dns', host)
+  },
   termLog: {
     getStatus: (tabId) => ipcRenderer.invoke('termLog:getStatus', tabId),
     toggle: (tabId, enabled) => ipcRenderer.invoke('termLog:toggle', tabId, enabled),
