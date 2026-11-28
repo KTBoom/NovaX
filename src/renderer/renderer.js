@@ -1052,8 +1052,45 @@ const BUILTIN_COLOR_SCHEMES = {
     Blue: '#ffffff', BoldBlue: '#ffffff', Magenta: '#ffffff', BoldMagenta: '#ffffff',
     Cyan: '#ffffff', BoldCyan: '#ffffff', White: '#ffffff', BoldWhite: '#ffffff',
     ForegroundColour: '#ffffff', BackgroundColour: '#000000', CursorColour: '#b4b4c0'
+  },
+  'Dracula': {
+    Black: '#21222c', BoldBlack: '#6272a4', Red: '#ff5555', BoldRed: '#ff6e6e',
+    Green: '#50fa7b', BoldGreen: '#69ff94', Yellow: '#f1fa8c', BoldYellow: '#ffffa5',
+    Blue: '#bd93f9', BoldBlue: '#d6acff', Magenta: '#ff79c6', BoldMagenta: '#ff92df',
+    Cyan: '#8be9fd', BoldCyan: '#a4ffff', White: '#f8f8f2', BoldWhite: '#ffffff',
+    ForegroundColour: '#f8f8f2', BackgroundColour: '#282a36', CursorColour: '#ff79c6'
+  },
+  'Tokyo Night': {
+    Black: '#15161e', BoldBlack: '#414868', Red: '#f7768e', BoldRed: '#f7768e',
+    Green: '#9ece6a', BoldGreen: '#9ece6a', Yellow: '#e0af68', BoldYellow: '#e0af68',
+    Blue: '#7aa2f7', BoldBlue: '#7aa2f7', Magenta: '#bb9af7', BoldMagenta: '#bb9af7',
+    Cyan: '#7dcfff', BoldCyan: '#7dcfff', White: '#a9b1d6', BoldWhite: '#c0caf5',
+    ForegroundColour: '#c0caf5', BackgroundColour: '#1a1b26', CursorColour: '#7aa2f7'
+  },
+  'One Dark Pro': {
+    Black: '#282c34', BoldBlack: '#5c6370', Red: '#e06c75', BoldRed: '#e06c75',
+    Green: '#98c379', BoldGreen: '#98c379', Yellow: '#e5c07b', BoldYellow: '#e5c07b',
+    Blue: '#61afef', BoldBlue: '#61afef', Magenta: '#c678dd', BoldMagenta: '#c678dd',
+    Cyan: '#56b6c2', BoldCyan: '#56b6c2', White: '#abb2bf', BoldWhite: '#ffffff',
+    ForegroundColour: '#abb2bf', BackgroundColour: '#282c34', CursorColour: '#528bff'
+  },
+  'Nord': {
+    Black: '#3b4252', BoldBlack: '#4c566a', Red: '#bf616a', BoldRed: '#bf616a',
+    Green: '#a3be8c', BoldGreen: '#a3be8c', Yellow: '#ebcb8b', BoldYellow: '#ebcb8b',
+    Blue: '#81a1c1', BoldBlue: '#81a1c1', Magenta: '#b48ead', BoldMagenta: '#b48ead',
+    Cyan: '#88c0d0', BoldCyan: '#8fbcbb', White: '#e5e9f0', BoldWhite: '#eceff4',
+    ForegroundColour: '#d8dee9', BackgroundColour: '#2e3440', CursorColour: '#88c0d0'
+  },
+  'Catppuccin Mocha': {
+    Black: '#45475a', BoldBlack: '#585b70', Red: '#f38ba8', BoldRed: '#f38ba8',
+    Green: '#a6e3a1', BoldGreen: '#a6e3a1', Yellow: '#f9e2af', BoldYellow: '#f9e2af',
+    Blue: '#89b4fa', BoldBlue: '#89b4fa', Magenta: '#f5c2e7', BoldMagenta: '#f5c2e7',
+    Cyan: '#94e2d5', BoldCyan: '#94e2d5', White: '#bac2de', BoldWhite: '#a6adc8',
+    ForegroundColour: '#cdd6f4', BackgroundColour: '#1e1e2e', CursorColour: '#f5e0dc'
   }
 };
+
+const MODERN_SCHEME_NAMES = ['Dracula', 'Tokyo Night', 'One Dark Pro', 'Nord', 'Catppuccin Mocha'];
 
 const DEFAULT_TERMINAL_COLORS = { ...BUILTIN_COLOR_SCHEMES['Dark background / Light text'] };
 
@@ -2757,6 +2794,106 @@ function ensureAnsiSwatchesRendered() {
   }
 }
 
+function renderTermColorsPreview() {
+  const prev = document.getElementById('tc-live-preview');
+  const nameEl = document.getElementById('tc-preview-name');
+  if (!prev) return;
+  const c = termColorsUiState.workingColors || DEFAULT_TERMINAL_COLORS;
+  const sel = document.getElementById('tc-scheme-select');
+  const curType = document.getElementById('tc-cursor-type')?.value || 'block';
+  const boldAsBright = document.getElementById('tc-bold-bright')?.checked !== false;
+
+  if (nameEl && sel) {
+    nameEl.textContent = `Preview — ${sel.value || 'Custom color theme'}`;
+  }
+  prev.style.backgroundColor = c.BackgroundColour;
+  prev.style.color = c.ForegroundColour;
+
+  const isBlink = curType.startsWith('blinking_');
+  const shapeCls = curType.includes('underline')
+    ? 'tc-cur-underline'
+    : curType.includes('line')
+      ? 'tc-cur-line'
+      : 'tc-cur-block';
+  const curSpan = `<span class="${shapeCls} ${isBlink ? 'tc-cur-blink' : ''}" style="background:${c.CursorColour}"></span>`;
+  const gCol = boldAsBright ? c.BoldGreen : c.Green;
+  const bCol = boldAsBright ? c.BoldBlue : c.Blue;
+  const yCol = boldAsBright ? c.BoldYellow : c.Yellow;
+  const rCol = boldAsBright ? c.BoldRed : c.Red;
+  const cCol = boldAsBright ? c.BoldCyan : c.Cyan;
+  const fw = boldAsBright ? '700' : '600';
+
+  prev.innerHTML = [
+    `<span style="color:${gCol};font-weight:${fw}">root@prod-zbx01</span>:<span style="color:${bCol};font-weight:${fw}">/var/log</span># ls -la`,
+    `drwxr-xr-x  4 root root  4096 Nov 28 13:45 <span style="color:${bCol};font-weight:${fw}">zabbix/</span>`,
+    `-rw-r--r--  1 root root 18420 Nov 28 13:42 <span style="color:${cCol}">nginx.conf</span>`,
+    `-rwxr-xr-x  1 root root  2048 Nov 28 12:10 <span style="color:${gCol}">deploy.sh*</span>`,
+    `[<span style="color:${gCol};font-weight:${fw}">OK</span>] Service zabbix-agent2 active (10.251.63.115)`,
+    `[<span style="color:${yCol};font-weight:${fw}">WARN</span>] Disk /var/log usage at 78%   [<span style="color:${rCol};font-weight:${fw}">ERROR</span>] 1 failed unit`,
+    `<span style="color:${gCol};font-weight:${fw}">root@prod-zbx01</span>:<span style="color:${bCol};font-weight:${fw}">/var/log</span># systemctl status zabbix ${curSpan}`
+  ].join('\n');
+}
+
+function renderTermColorsGallery() {
+  const gallery = document.getElementById('tc-theme-gallery');
+  const sel = document.getElementById('tc-scheme-select');
+  if (!gallery || !sel) return;
+  const activeVal = sel.value;
+  gallery.innerHTML = '';
+
+  const addGroup = (title, items) => {
+    if (!items.length) return;
+    const hdr = document.createElement('div');
+    hdr.className = 'tc-gal-group';
+    hdr.textContent = title;
+    gallery.appendChild(hdr);
+
+    for (const { name, pal } of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `tc-gal-item ${name === activeVal ? 'active' : ''}`;
+      btn.innerHTML = `
+        <span class="tc-gal-name"></span>
+        <span class="tc-gal-dots" style="background:${pal.BackgroundColour}">
+          <span class="tc-gal-dot" style="background:${pal.BoldRed || pal.Red}"></span>
+          <span class="tc-gal-dot" style="background:${pal.BoldGreen || pal.Green}"></span>
+          <span class="tc-gal-dot" style="background:${pal.BoldBlue || pal.Blue}"></span>
+        </span>
+      `;
+      btn.querySelector('.tc-gal-name').textContent = name;
+      btn.addEventListener('click', () => {
+        sel.value = name;
+        sel.dispatchEvent(new Event('change'));
+      });
+      gallery.appendChild(btn);
+    }
+  };
+
+  if (termColorsUiState.mode === 'session') {
+    addGroup('Global', [{ name: 'Current global color theme', pal: termColorsUiState.baselineGlobalColors || getGlobalPalette() }]);
+  }
+
+  const modernSet = new Set(MODERN_SCHEME_NAMES);
+  const classicItems = Object.entries(BUILTIN_COLOR_SCHEMES)
+    .filter(([k]) => !modernSet.has(k))
+    .map(([name, pal]) => ({ name, pal }));
+  const modernItems = MODERN_SCHEME_NAMES
+    .filter((k) => BUILTIN_COLOR_SCHEMES[k])
+    .map((name) => ({ name, pal: BUILTIN_COLOR_SCHEMES[name] }));
+  const customItems = Object.entries(state.settings?.customColorThemes || {})
+    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+    .map(([name, pal]) => ({ name, pal: normalizePaletteObj(pal) }));
+
+  addGroup('Built-in (9 themes)', classicItems);
+  addGroup('Modern Dev (5 themes)', modernItems);
+  if (customItems.length) {
+    addGroup('Custom themes', customItems);
+  }
+  if (activeVal === 'Custom color theme') {
+    addGroup('Unsaved', [{ name: 'Custom color theme', pal: termColorsUiState.workingColors || getGlobalPalette() }]);
+  }
+}
+
 function syncTermColorsSwatches() {
   const c = termColorsUiState.workingColors || DEFAULT_TERMINAL_COLORS;
   const bgInp = document.getElementById('tc-col-bg');
@@ -2780,6 +2917,7 @@ function syncTermColorsSwatches() {
       ref.sw.style.backgroundColor = c[key];
     }
   }
+  renderTermColorsPreview();
 }
 
 function findMatchingNamedScheme(pal) {
@@ -2817,6 +2955,8 @@ function updateTermColorsThemeButtons() {
     btnRename.disabled = true;
     btnDel.disabled = true;
   }
+  renderTermColorsGallery();
+  renderTermColorsPreview();
 }
 
 function handleIndividualColorPick(key, hexVal) {
@@ -4283,6 +4423,9 @@ function setupEvents() {
     }
   });
   document.getElementById('btn-tc-close')?.addEventListener('click', closeTermColorsModal);
+  document.getElementById('btn-tc-cancel')?.addEventListener('click', closeTermColorsModal);
+  document.getElementById('tc-cursor-type')?.addEventListener('change', renderTermColorsPreview);
+  document.getElementById('tc-bold-bright')?.addEventListener('change', renderTermColorsPreview);
   document.getElementById('tc-col-bg')?.addEventListener('input', (e) => handleIndividualColorPick('BackgroundColour', e.target.value));
   document.getElementById('tc-col-fg')?.addEventListener('input', (e) => handleIndividualColorPick('ForegroundColour', e.target.value));
   document.getElementById('tc-col-cursor')?.addEventListener('input', (e) => handleIndividualColorPick('CursorColour', e.target.value));
