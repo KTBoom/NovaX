@@ -5470,3 +5470,190 @@ html, body {
   border-radius: 3px;
   font-family: Consolas, monospace;
 }
+
+/* =========================================================
+   SSH Key Generator & One-Click Deploy Modal
+   ========================================================= */
+.ssh-keys-modal {
+  width: 680px;
+  max-width: 95vw;
+}
+
+.ssh-keys-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 8px 14px 0;
+  border-bottom: 1px solid #2b2f3b;
+  background: #171a22;
+}
+
+.ssh-keys-tab {
+  border: 1px solid transparent;
+  border-bottom: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: 6px 6px 0 0;
+  cursor: pointer;
+}
+
+.ssh-keys-tab:hover {
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ssh-keys-tab.active {
+  background: #1e222d;
+  color: #38bdf8;
+  border-color: #2b2f3b;
+}
+
+.ssh-keys-body {
+  padding: 14px 16px;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.sk-pane {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sk-pane.active {
+  display: flex;
+}
+
+.sk-dir-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: #94a3b8;
+  background: #14171f;
+  border: 1px solid #2a2e3a;
+  border-radius: 6px;
+  padding: 7px 10px;
+}
+
+.sk-dir-bar code {
+  color: #7dd3fc;
+  font-family: Consolas, monospace;
+}
+
+.sk-dir-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.sk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sk-empty {
+  padding: 26px 14px;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 12px;
+  background: #151821;
+  border: 1px dashed #2d3240;
+  border-radius: 6px;
+}
+
+.sk-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: #181b24;
+  border: 1px solid #2b303d;
+  border-radius: 7px;
+}
+
+.sk-card-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sk-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #f1f5f9;
+}
+
+.sk-type-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+}
+
+.sk-priv-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+}
+
+.sk-card-meta {
+  font-size: 11px;
+  color: #94a3b8;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sk-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sk-form {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.sk-status-box {
+  padding: 9px 11px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid #334155;
+  background: #141822;
+  color: #cbd5e1;
+}
+
+.sk-status-box.ok {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(22, 101, 52, 0.25);
+  color: #86efac;
+}
+
+.sk-status-box.err {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(127, 29, 29, 0.25);
+  color: #fca5a5;
+}
+
+.sk-status-box.hidden {
+  display: none;
+}

@@ -141,5 +141,11 @@ contextBridge.exposeInMainWorld('mobaApi', {
     delete: (id) => ipcRenderer.invoke('snippets:delete', id),
     renameCategory: (oldCategory, newCategory) => ipcRenderer.invoke('snippets:renameCategory', oldCategory, newCategory),
     deleteCategory: (category) => ipcRenderer.invoke('snippets:deleteCategory', category)
+  },
+  sshKeys: {
+    list: () => ipcRenderer.invoke('sshKeys:list'),
+    generate: (opts) => ipcRenderer.invoke('sshKeys:generate', opts),
+    delete: (name) => ipcRenderer.invoke('sshKeys:delete', name),
+    deploy: (payload) => ipcRenderer.invoke('sshKeys:deploy', payload)
   }
 });

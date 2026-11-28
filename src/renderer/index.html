@@ -93,6 +93,17 @@
           <span id="tunnels-active-badge" class="tool-badge hidden">0</span>
         </button>
 
+        <button id="btn-ssh-keys" class="tool-btn" title="SSH Key Generator &amp; One-Click Deploy (ssh-copy-id)">
+          <span class="tool-svg">
+            <svg viewBox="0 0 32 32" width="26" height="26">
+              <circle cx="11" cy="14" r="6" fill="#1e293b" stroke="#facc15" stroke-width="2.2"/>
+              <circle cx="10.5" cy="13.5" r="2" fill="#facc15"/>
+              <path d="M16 17l11 10M22 22l3-3M25 25l3-3" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="tool-label">SSH Keys</span>
+        </button>
+
         <button id="btn-settings" class="tool-btn" title="NovaX Configuration">
           <span class="tool-svg">
             <svg viewBox="0 0 32 32" width="26" height="26">
@@ -1778,6 +1789,128 @@
       <div class="cmd-palette-footer">
         <span><kbd class="cp-kbd">&uarr;&darr;</kbd> Navigate &nbsp;&bull;&nbsp; <kbd class="cp-kbd">Enter</kbd> Run &nbsp;&bull;&nbsp; <kbd class="cp-kbd">Esc</kbd> Close</span>
         <span class="cp-prefix-hints">Filter: <code>@</code> Sessions &middot; <code>!</code> Macros &middot; <code>#</code> Tunnels &middot; <code>&gt;</code> Actions</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- SSH Key Generator & One-Click Deploy Modal -->
+  <div id="ssh-keys-modal" class="modal-backdrop hidden">
+    <div class="modal ssh-keys-modal">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-title-icon">&#128273;</span>
+          <h2>SSH Key Generator &amp; Deploy</h2>
+        </div>
+        <button type="button" id="btn-ssh-keys-close" class="mini-btn">x</button>
+      </div>
+      <div class="ssh-keys-tabs">
+        <button type="button" class="ssh-keys-tab active" data-sk-tab="keys">My Keys</button>
+        <button type="button" class="ssh-keys-tab" data-sk-tab="generate">Generate New Key</button>
+        <button type="button" class="ssh-keys-tab" data-sk-tab="deploy">Deploy (ssh-copy-id)</button>
+      </div>
+      <div class="modal-body ssh-keys-body">
+        <!-- Tab 1: My Keys -->
+        <div id="sk-pane-keys" class="sk-pane active">
+          <div class="sk-dir-bar">
+            <span>Directory: <code id="sk-dir-path">~/.ssh</code></span>
+            <div class="sk-dir-actions">
+              <button type="button" id="btn-sk-refresh" class="mini-btn">&#10227; Refresh</button>
+              <button type="button" id="btn-sk-goto-gen" class="mini-btn primary">+ Generate Key</button>
+            </div>
+          </div>
+          <div id="sk-list" class="sk-list"></div>
+        </div>
+
+        <!-- Tab 2: Generate New Key -->
+        <div id="sk-pane-generate" class="sk-pane">
+          <form id="sk-gen-form" class="sk-form">
+            <div class="tun-top-row">
+              <div class="form-row" style="flex:1">
+                <label for="sk-gen-algo">Algorithm</label>
+                <select id="sk-gen-algo">
+                  <option value="ed25519" selected>Ed25519 (Recommended)</option>
+                  <option value="rsa-4096">RSA 4096-bit</option>
+                  <option value="rsa-2048">RSA 2048-bit</option>
+                  <option value="ecdsa-256">ECDSA 256-bit</option>
+                </select>
+              </div>
+              <div class="form-row" style="flex:1">
+                <label for="sk-gen-name">Key Filename</label>
+                <input id="sk-gen-name" type="text" value="id_ed25519" placeholder="id_ed25519" required />
+              </div>
+            </div>
+            <div class="form-row">
+              <label for="sk-gen-comment">Comment (optional)</label>
+              <input id="sk-gen-comment" type="text" placeholder="user@NovaX" />
+            </div>
+            <div class="form-row">
+              <label for="sk-gen-passphrase">Passphrase (optional, leave empty for passwordless)</label>
+              <div class="input-with-eye">
+                <input id="sk-gen-passphrase" type="password" placeholder="Optional passphrase to protect private key" autocomplete="new-password" />
+                <button type="button" id="btn-sk-gen-eye" class="eye-toggle-btn" title="Show/hide passphrase">&#128065;</button>
+              </div>
+            </div>
+            <label class="checkbox-inline">
+              <input id="sk-gen-overwrite" type="checkbox" />
+              <span>Overwrite if key filename already exists</span>
+            </label>
+            <div id="sk-gen-status" class="sk-status-box hidden"></div>
+            <div class="modal-footer" style="padding:8px 0 0;border-top:none">
+              <div class="modal-btns">
+                <button type="submit" class="moba-btn primary">&#9889; Generate Key Pair</button>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <!-- Tab 3: One-Click Deploy (ssh-copy-id) -->
+        <div id="sk-pane-deploy" class="sk-pane">
+          <form id="sk-deploy-form" class="sk-form">
+            <div class="form-row">
+              <label for="sk-deploy-key-select">Public Key to Deploy</label>
+              <select id="sk-deploy-key-select"></select>
+            </div>
+            <div class="form-row">
+              <label for="sk-deploy-pubkey">Public Key Preview / Custom Paste</label>
+              <textarea id="sk-deploy-pubkey" class="snip-command-input" rows="2" placeholder="ssh-ed25519 AAAA... user@host" required spellcheck="false"></textarea>
+            </div>
+            <div class="form-row">
+              <label for="sk-deploy-session">Target Server (Saved Session or Custom)</label>
+              <select id="sk-deploy-session"></select>
+            </div>
+            <div class="tun-top-row">
+              <div class="form-row" style="flex:1.4">
+                <label for="sk-deploy-host">Host / IP</label>
+                <input id="sk-deploy-host" type="text" placeholder="192.168.1.10" required />
+              </div>
+              <div class="form-row" style="flex:0.5">
+                <label for="sk-deploy-port">Port</label>
+                <input id="sk-deploy-port" type="number" value="22" min="1" max="65535" required />
+              </div>
+              <div class="form-row" style="flex:0.9">
+                <label for="sk-deploy-user">Username</label>
+                <input id="sk-deploy-user" type="text" value="root" required />
+              </div>
+            </div>
+            <div class="form-row">
+              <label for="sk-deploy-password">SSH Password (for initial authentication)</label>
+              <div class="input-with-eye">
+                <input id="sk-deploy-password" type="password" placeholder="Leave blank if using saved session credentials or existing key" autocomplete="current-password" />
+                <button type="button" id="btn-sk-deploy-eye" class="eye-toggle-btn" title="Show/hide password">&#128065;</button>
+              </div>
+            </div>
+            <label class="checkbox-inline" id="sk-bind-session-wrap">
+              <input id="sk-deploy-bind" type="checkbox" checked />
+              <span>Automatically bind matching Private Key to this Saved Session</span>
+            </label>
+            <div id="sk-deploy-status" class="sk-status-box hidden"></div>
+            <div class="modal-footer" style="padding:8px 0 0;border-top:none">
+              <div class="modal-btns">
+                <button type="submit" id="btn-sk-deploy-submit" class="moba-btn primary">&#128640; Deploy Key (ssh-copy-id)</button>
+              </div>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
   </div>
