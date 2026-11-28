@@ -309,11 +309,121 @@ function updateStatusBar() {
     els.statusDot.className = 'status-dot idle';
     els.statusText.textContent = 'Ready';
     els.statusSize.textContent = 'Ready';
+    refreshTerminalLogStatusBar(null);
     return;
   }
   els.statusDot.className = `status-dot ${active.status || 'connected'}`;
   els.statusText.textContent = `${active.title} — ${active.statusLabel || 'Connected'}`;
   els.statusSize.textContent = `${active.term.cols} x ${active.term.rows}`;
+  refreshTerminalLogStatusBar(active);
+}
+
+async function refreshTerminalLogStatusBar(activeTab) {
+  const logBtn = document.getElementById('btn-status-log');
+  const saveBtn = document.getElementById('btn-status-save-output');
+  if (!logBtn || !saveBtn) return;
+  if (!activeTab || activeTab.isSftpOnly || !activeTab.term) {
+    logBtn.classList.add('hidden');
+    saveBtn.classList.add('hidden');
+    return;
+  }
+  logBtn.classList.remove('hidden');
+  saveBtn.classList.remove('hidden');
+  try {
+    const st = await window.mobaApi.termLog.getStatus(activeTab.id);
+    if (getTab(state.activeTabId)?.id !== activeTab.id) return;
+    const isOn = Boolean(st?.enabled);
+    logBtn.classList.toggle('active', isOn);
+    logBtn.textContent = isOn ? '● LOG ON' : 'LOG OFF';
+    logBtn.title = isOn
+      ? `Session logging ON\nFile: ${st.logFilePath || ''}\nClick to pause, right-click for options`
+      : 'Session logging OFF\nClick to start logging this tab, right-click for options';
+  } catch {
+    logBtn.classList.remove('active');
+    logBtn.textContent = 'LOG OFF';
+  }
+}
+
+function extractTerminalBufferText(tab) {
+  const buf = tab?.term?.buffer?.active;
+  if (!buf) return '';
+  const lines = [];
+  for (let i = 0; i < buf.length; i++) {
+    const line = buf.getLine(i);
+    if (!line) continue;
+    lines.push(line.translateToString(true));
+  }
+  while (lines.length && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  return lines.join('\r\n');
+}
+
+async function toggleTabLogging(tabId) {
+  const tab = getTab(tabId);
+  if (!tab || tab.isSftpOnly) {
+    els.statusText.textContent = 'Open a terminal tab first to toggle logging.';
+    return;
+  }
+  const res = await window.mobaApi.termLog.toggle(tab.id);
+  if (!res?.ok) {
+    els.statusText.textContent = res?.error || 'Could not toggle session logging.';
+    return;
+  }
+  if (state.activeTabId === tab.id) {
+    refreshTerminalLogStatusBar(tab);
+  }
+  els.statusText.textContent = res.enabled
+    ? `Logging started: ${res.logFilePath}`
+    : `Logging paused for "${tab.title}".`;
+}
+
+async function saveTabOutputToFile(tabId) {
+  const tab = getTab(tabId);
+  if (!tab || !tab.term || tab.isSftpOnly) {
+    els.statusText.textContent = 'Open a terminal tab first to save output.';
+    return;
+  }
+  const content = extractTerminalBufferText(tab);
+  const res = await window.mobaApi.termLog.saveOutput({
+    tabId: tab.id,
+    title: tab.title,
+    content
+  });
+  if (res?.ok) {
+    els.statusText.textContent = `Saved terminal output to ${res.filePath}`;
+  }
+}
+
+async function copyTabAllOutput(tabId) {
+  const tab = getTab(tabId);
+  if (!tab || !tab.term || tab.isSftpOnly) {
+    els.statusText.textContent = 'Open a terminal tab first to copy output.';
+    return;
+  }
+  const content = extractTerminalBufferText(tab);
+  try {
+    await navigator.clipboard.writeText(content);
+    els.statusText.textContent = `Copied ${content ? content.split(/\r?\n/).length : 0} lines of terminal output to clipboard.`;
+  } catch {
+    els.statusText.textContent = 'Clipboard copy failed.';
+  }
+}
+
+async function openTabLogFile(tabId) {
+  const tab = getTab(tabId);
+  if (!tab || tab.isSftpOnly) return;
+  const res = await window.mobaApi.termLog.openFile(tab.id);
+  if (!res?.ok) {
+    els.statusText.textContent = res?.error || 'Log file not available yet.';
+  }
+}
+
+async function openLogsFolder() {
+  const res = await window.mobaApi.termLog.openFolder();
+  if (!res?.ok) {
+    els.statusText.textContent = res?.error || 'Could not open logs folder.';
+  }
 }
 
 function fitAllVisible() {
@@ -595,6 +705,27 @@ function renderTabs() {
               activateTab(state.activeTabId);
             }
           }
+        },
+        { sep: true },
+        {
+          icon: '<span style="color:#4ade80">&#9679;</span>',
+          label: 'Toggle session logging (Start/Stop)',
+          onClick: () => toggleTabLogging(tab.id)
+        },
+        {
+          icon: '<span style="color:#7dd3fc">&#128190;</span>',
+          label: 'Save terminal output...',
+          onClick: () => saveTabOutputToFile(tab.id)
+        },
+        {
+          icon: '<span style="color:#cbd5e1">&#128203;</span>',
+          label: 'Copy all terminal output',
+          onClick: () => copyTabAllOutput(tab.id)
+        },
+        {
+          icon: '<span style="color:#facc15">&#128194;</span>',
+          label: 'Open log file',
+          onClick: () => openTabLogFile(tab.id)
         },
         { sep: true },
         {
@@ -6460,6 +6591,10 @@ function buildCommandPaletteItems() {
     { icon: '&#128269;', title: 'Find in Terminal', sub: 'Ctrl+F • Search text inside active terminal', keywords: 'find search terminal', run: () => document.getElementById('btn-find')?.click() },
     { icon: '&#127912;', title: 'Customize Terminal Colors', sub: 'Open Visual Theme Gallery and live SSH preview', keywords: 'colors theme dracula tokyo nord catppuccin', run: () => openTerminalColorsModal('global') },
     { icon: '&#128273;', title: 'Manage Credentials & Passwords', sub: 'Open NovaX Credential Vault', keywords: 'credentials passwords vault master', run: () => openCredentialsModal() },
+    { icon: '&#128190;', title: 'Save Terminal Output...', sub: 'Export current terminal buffer to .log or .txt file', keywords: 'save output export log terminal buffer', run: () => saveTabOutputToFile(state.activeTabId) },
+    { icon: '&#9679;', title: 'Toggle Session Logging (Current Tab)', sub: 'Start or stop automatic logging for the active terminal tab', keywords: 'log logging record start stop session', run: () => toggleTabLogging(state.activeTabId) },
+    { icon: '&#128203;', title: 'Copy All Terminal Output', sub: 'Copy entire terminal scrollback buffer to clipboard', keywords: 'copy all output buffer terminal', run: () => copyTabAllOutput(state.activeTabId) },
+    { icon: '&#128194;', title: 'Open Logs Folder', sub: 'Open NovaX_Logs directory in File Explorer', keywords: 'open logs folder directory', run: () => openLogsFolder() },
     { icon: '&#9881;', title: 'Open Settings', sub: 'NovaX Configuration (General, Terminal, SSH, Security)', keywords: 'settings config preferences known hosts', run: () => openSettingsModal() }
   ];
 
@@ -6607,6 +6742,24 @@ let cachedSshKeys = [];
 function initSshKeysModalHelpers() {
   document.getElementById('ssh-keys-modal')?.addEventListener('click', (e) => {
     if (e.target?.id === 'ssh-keys-modal') closeSshKeysModal();
+  });
+  document.getElementById('btn-status-log')?.addEventListener('click', () => {
+    toggleTabLogging(state.activeTabId);
+  });
+  document.getElementById('btn-status-log')?.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    showContextMenu(e.clientX, e.clientY, [
+      { icon: '<span style="color:#4ade80">&#9679;</span>', label: 'Toggle session logging', onClick: () => toggleTabLogging(state.activeTabId) },
+      { icon: '<span style="color:#7dd3fc">&#128190;</span>', label: 'Save terminal output...', onClick: () => saveTabOutputToFile(state.activeTabId) },
+      { icon: '<span style="color:#cbd5e1">&#128203;</span>', label: 'Copy all output', onClick: () => copyTabAllOutput(state.activeTabId) },
+      { sep: true },
+      { icon: '<span style="color:#facc15">&#128196;</span>', label: 'Open current log file', onClick: () => openTabLogFile(state.activeTabId) },
+      { icon: '<span style="color:#93c5fd">&#128194;</span>', label: 'Open logs folder', onClick: () => openLogsFolder() }
+    ]);
+  });
+  document.getElementById('btn-status-save-output')?.addEventListener('click', () => {
+    saveTabOutputToFile(state.activeTabId);
   });
 }
 

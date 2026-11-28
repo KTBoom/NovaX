@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -1071,26 +1071,36 @@ function formatMobaLogFilename(template, entry) {
   return /\.[a-z0-9]+$/i.test(sanitized) ? sanitized : `${sanitized}.log`;
 }
 
-function appendTerminalLog(tabId, rawData) {
-  try {
-    const s = cachedSettings || loadSettings();
-    if (s.logTerminalOutput === false || !rawData) return;
-    const baseHome = (s.terminalHomeDir || '').trim() || resolveDefaultDocumentsDir();
-    let logDir = (s.logDirectory || '').trim() || path.join(baseHome, 'NovaX_Logs');
+function resolveTerminalLogContext(tabId, ensureDir = false) {
+  const s = cachedSettings || loadSettings();
+  const baseHome = (s.terminalHomeDir || '').trim() || resolveDefaultDocumentsDir();
+  let logDir = (s.logDirectory || '').trim() || path.join(baseHome, 'NovaX_Logs');
+  if (ensureDir) {
     try {
       fs.mkdirSync(logDir, { recursive: true });
     } catch {
       logDir = path.join(resolveDefaultDocumentsDir(), 'NovaX_Logs');
       fs.mkdirSync(logDir, { recursive: true });
     }
+  }
+  const entry = terminals.get(tabId);
+  let logFile = entry?.logFilePath || '';
+  if (!logFile) {
+    const fileName = formatMobaLogFilename((s.logFilename || '').trim(), entry);
+    logFile = path.join(logDir, fileName);
+    if (entry && ensureDir) entry.logFilePath = logFile;
+  }
+  const enabled = entry
+    ? (entry.logEnabled !== undefined ? Boolean(entry.logEnabled) : s.logTerminalOutput !== false)
+    : (s.logTerminalOutput !== false);
+  return { s, entry, logDir, logFile, enabled };
+}
 
-    const entry = terminals.get(tabId);
-    let logFile = entry?.logFilePath;
-    if (!logFile) {
-      const fileName = formatMobaLogFilename((s.logFilename || '').trim(), entry);
-      logFile = path.join(logDir, fileName);
-      if (entry) entry.logFilePath = logFile;
-    }
+function appendTerminalLog(tabId, rawData) {
+  try {
+    if (!rawData) return;
+    const { s, entry, logFile, enabled } = resolveTerminalLogContext(tabId, true);
+    if (!enabled) return;
 
     let content = '';
     if (s.logType === 'all') {
@@ -3814,6 +3824,69 @@ function startSshTunnel(tunnelConfig) {
     } catch (err) {
       return { ok: false, error: err.message };
     }
+  });
+
+  ipcMain.handle('termLog:getStatus', (_event, tabId) => {
+    const ctx = resolveTerminalLogContext(tabId, false);
+    return {
+      ok: true,
+      enabled: ctx.enabled,
+      logDir: ctx.logDir,
+      logFilePath: ctx.logFile,
+      fileExists: Boolean(ctx.logFile && fs.existsSync(ctx.logFile))
+    };
+  });
+
+  ipcMain.handle('termLog:toggle', (_event, tabId, nextEnabled) => {
+    const entry = terminals.get(tabId);
+    if (!entry) return { ok: false, error: 'Terminal session not found.' };
+    const s = cachedSettings || loadSettings();
+    const current = entry.logEnabled !== undefined ? Boolean(entry.logEnabled) : s.logTerminalOutput !== false;
+    entry.logEnabled = nextEnabled !== undefined && nextEnabled !== null ? Boolean(nextEnabled) : !current;
+    const ctx = resolveTerminalLogContext(tabId, entry.logEnabled);
+    return {
+      ok: true,
+      enabled: ctx.enabled,
+      logDir: ctx.logDir,
+      logFilePath: ctx.logFile,
+      fileExists: Boolean(ctx.logFile && fs.existsSync(ctx.logFile))
+    };
+  });
+
+  ipcMain.handle('termLog:saveOutput', async (_event, payload = {}) => {
+    const rawTitle = String(payload.title || 'NovaX_Output').replace(/[<>:"/\\|?*\s]+/g, '_').replace(/^_+|_+$/g, '') || 'NovaX_Output';
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+    const ctx = resolveTerminalLogContext(payload.tabId || '', true);
+    const defaultPath = path.join(ctx.logDir, `${rawTitle}_${stamp}.log`);
+
+    const save = await dialog.showSaveDialog(mainWindow, {
+      title: 'Save Terminal Output',
+      defaultPath,
+      filters: [
+        { name: 'Log Files (*.log)', extensions: ['log'] },
+        { name: 'Text Files (*.txt)', extensions: ['txt'] },
+        { name: 'All Files (*.*)', extensions: ['*'] }
+      ]
+    });
+    if (save.canceled || !save.filePath) return { canceled: true };
+    fs.writeFileSync(save.filePath, String(payload.content || ''), 'utf8');
+    return { ok: true, filePath: save.filePath };
+  });
+
+  ipcMain.handle('termLog:openFile', async (_event, tabId) => {
+    const ctx = resolveTerminalLogContext(tabId, false);
+    if (!ctx.logFile || !fs.existsSync(ctx.logFile)) {
+      return { ok: false, error: 'Log file has not been created yet for this tab.' };
+    }
+    const errMsg = await shell.openPath(ctx.logFile);
+    return errMsg ? { ok: false, error: errMsg } : { ok: true, filePath: ctx.logFile };
+  });
+
+  ipcMain.handle('termLog:openFolder', async () => {
+    const ctx = resolveTerminalLogContext('', true);
+    const errMsg = await shell.openPath(ctx.logDir);
+    return errMsg ? { ok: false, error: errMsg } : { ok: true, logDir: ctx.logDir };
   });
 
   ipcMain.handle('sshKeys:deploy', async (_event, payload = {}) => {

@@ -147,5 +147,12 @@ contextBridge.exposeInMainWorld('mobaApi', {
     generate: (opts) => ipcRenderer.invoke('sshKeys:generate', opts),
     delete: (name) => ipcRenderer.invoke('sshKeys:delete', name),
     deploy: (payload) => ipcRenderer.invoke('sshKeys:deploy', payload)
+  },
+  termLog: {
+    getStatus: (tabId) => ipcRenderer.invoke('termLog:getStatus', tabId),
+    toggle: (tabId, enabled) => ipcRenderer.invoke('termLog:toggle', tabId, enabled),
+    saveOutput: (payload) => ipcRenderer.invoke('termLog:saveOutput', payload),
+    openFile: (tabId) => ipcRenderer.invoke('termLog:openFile', tabId),
+    openFolder: () => ipcRenderer.invoke('termLog:openFolder')
   }
 });
