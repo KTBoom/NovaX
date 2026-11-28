@@ -134,5 +134,10 @@ contextBridge.exposeInMainWorld('mobaApi', {
       ipcRenderer.on('tunnels:status', listener);
       return () => ipcRenderer.removeListener('tunnels:status', listener);
     }
+  },
+  snippets: {
+    list: () => ipcRenderer.invoke('snippets:list'),
+    save: (snippet) => ipcRenderer.invoke('snippets:save', snippet),
+    delete: (id) => ipcRenderer.invoke('snippets:delete', id)
   }
 });

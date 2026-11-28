@@ -19,6 +19,8 @@ const state = {
   customIcons: [],
   credentials: [],
   tunnels: [],
+  snippets: [],
+  collapsedSnippetCats: new Set(),
   credStatus: { hasMasterPassword: false, unlocked: true },
   presets: {},
   editingPresetMode: false,
@@ -5118,6 +5120,21 @@ function setupEvents() {
     btn.addEventListener('click', () => switchSidebarPanel(btn.dataset.panel));
   });
 
+  document.getElementById('snippets-filter')?.addEventListener('input', renderSnippetsList);
+  document.getElementById('btn-new-snippet')?.addEventListener('click', () => openSnippetModal(null));
+  document.getElementById('btn-snippet-close')?.addEventListener('click', closeSnippetModal);
+  document.getElementById('btn-snippet-cancel')?.addEventListener('click', closeSnippetModal);
+  document.getElementById('snippet-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await saveSnippetFromModal();
+  });
+  document.getElementById('btn-snip-vars-close')?.addEventListener('click', () => resolveSnippetVarsPrompt(null));
+  document.getElementById('btn-snip-vars-cancel')?.addEventListener('click', () => resolveSnippetVarsPrompt(null));
+  document.getElementById('snippet-vars-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitSnippetVarsPrompt();
+  });
+
   const parseQuickSshTarget = (rawVal) => {
     const cleaned = String(rawVal || '').trim().replace(/^ssh\s+/i, '').trim();
     if (!cleaned || /\s/.test(cleaned)) return null;
@@ -5873,6 +5890,296 @@ async function saveTunnelFromWizard(startAfterSave = false) {
   }
 }
 
+let pendingSnippetVarsPrompt = null;
+
+function parseSnippetVars(commandText) {
+  const vars = [];
+  const seen = new Set();
+  const re = /\{\{\s*([a-zA-Z0-9_.-]+)(?:=([^}]*))?\s*\}\}/g;
+  let m;
+  while ((m = re.exec(String(commandText || ''))) !== null) {
+    const name = m[1];
+    const defVal = m[2] !== undefined ? m[2] : '';
+    if (!seen.has(name)) {
+      seen.add(name);
+      vars.push({ name, defaultValue: defVal });
+    }
+  }
+  return vars;
+}
+
+function applySnippetVars(commandText, valuesMap) {
+  return String(commandText || '').replace(/\{\{\s*([a-zA-Z0-9_.-]+)(?:=([^}]*))?\s*\}\}/g, (_all, name, defVal) => {
+    if (valuesMap && Object.prototype.hasOwnProperty.call(valuesMap, name)) {
+      return valuesMap[name];
+    }
+    return defVal !== undefined ? defVal : '';
+  });
+}
+
+function resolveSnippetVarsPrompt(result) {
+  const modal = document.getElementById('snippet-vars-modal');
+  modal?.classList.add('hidden');
+  const cb = pendingSnippetVarsPrompt?.resolve;
+  pendingSnippetVarsPrompt = null;
+  if (cb) cb(result);
+}
+
+function submitSnippetVarsPrompt() {
+  if (!pendingSnippetVarsPrompt) return;
+  const vals = {};
+  for (const v of pendingSnippetVarsPrompt.vars) {
+    const inp = document.getElementById(`snip-var-input-${v.name}`);
+    vals[v.name] = inp ? inp.value : v.defaultValue;
+  }
+  resolveSnippetVarsPrompt(vals);
+}
+
+function promptSnippetVars(snippet, vars) {
+  return new Promise((resolve) => {
+    pendingSnippetVarsPrompt = { snippet, vars, resolve };
+    const titleEl = document.getElementById('snip-vars-title');
+    const fieldsEl = document.getElementById('snip-vars-fields');
+    const previewEl = document.getElementById('snip-vars-preview');
+    if (titleEl) titleEl.textContent = `Run: ${snippet.name}`;
+    if (fieldsEl) fieldsEl.innerHTML = '';
+
+    const updatePreview = () => {
+      const vals = {};
+      for (const v of vars) {
+        const inp = document.getElementById(`snip-var-input-${v.name}`);
+        vals[v.name] = inp ? inp.value : v.defaultValue;
+      }
+      if (previewEl) previewEl.textContent = applySnippetVars(snippet.command, vals);
+    };
+
+    for (const v of vars) {
+      const row = document.createElement('div');
+      row.className = 'form-row';
+      row.innerHTML = `
+        <label for="snip-var-input-${escapeHtmlSafe(v.name)}">${escapeHtmlSafe(v.name)}</label>
+        <input id="snip-var-input-${escapeHtmlSafe(v.name)}" type="text" value="${escapeHtmlSafe(v.defaultValue)}" placeholder="Enter ${escapeHtmlSafe(v.name)}" required />
+      `;
+      row.querySelector('input')?.addEventListener('input', updatePreview);
+      fieldsEl?.appendChild(row);
+    }
+
+    updatePreview();
+    document.getElementById('snippet-vars-modal')?.classList.remove('hidden');
+    setTimeout(() => {
+      const firstInput = fieldsEl?.querySelector('input');
+      firstInput?.focus();
+      firstInput?.select();
+    }, 20);
+  });
+}
+
+function sendSnippetTextToTerminal(commandText, pressEnter = true) {
+  const normalized = String(commandText || '').replace(/\r\n/g, '\r').replace(/\n/g, '\r');
+  const payload = pressEnter && !normalized.endsWith('\r') ? `${normalized}\r` : normalized;
+
+  if (state.multiExec) {
+    const targets = state.tabs.filter((t) => t.term && !t.isSftpOnly && !state.multiExecExcludedIds.has(t.id));
+    if (!targets.length) {
+      els.statusText.textContent = 'No active MultiExec terminals to run snippet.';
+      return;
+    }
+    for (const t of targets) {
+      window.mobaApi.term.write(t.id, payload);
+    }
+    els.statusText.textContent = `Ran snippet across ${targets.length} MultiExec terminal${targets.length === 1 ? '' : 's'}.`;
+    const active = getTab(state.activeTabId);
+    active?.term?.focus();
+    return;
+  }
+
+  const active = getTab(state.activeTabId);
+  if (!active || !active.term || active.isSftpOnly) {
+    els.statusText.textContent = 'Open a terminal tab first to run a snippet.';
+    return;
+  }
+  window.mobaApi.term.write(active.id, payload);
+  active.term.focus();
+}
+
+async function runSnippet(snippet, forceAutoEnter = null) {
+  if (!snippet) return;
+  const vars = parseSnippetVars(snippet.command);
+  let finalCmd = snippet.command;
+  if (vars.length > 0) {
+    const vals = await promptSnippetVars(snippet, vars);
+    if (!vals) return;
+    finalCmd = applySnippetVars(snippet.command, vals);
+  }
+  const autoEnter = forceAutoEnter !== null ? forceAutoEnter : snippet.autoEnter !== false;
+  sendSnippetTextToTerminal(finalCmd, autoEnter);
+}
+
+function renderSnippetsList() {
+  const listEl = document.getElementById('snippets-list');
+  if (!listEl) return;
+  const q = (document.getElementById('snippets-filter')?.value || '').trim().toLowerCase();
+  listEl.innerHTML = '';
+
+  const filtered = state.snippets.filter((s) => {
+    if (!q) return true;
+    return (
+      String(s.name || '').toLowerCase().includes(q) ||
+      String(s.category || '').toLowerCase().includes(q) ||
+      String(s.command || '').toLowerCase().includes(q) ||
+      String(s.description || '').toLowerCase().includes(q)
+    );
+  });
+
+  if (!filtered.length) {
+    listEl.innerHTML = `
+      <div class="snippets-empty">
+        <div>${q ? 'No matching snippets found.' : 'No command snippets yet.<br>Save reusable commands with <code>{{var}}</code> placeholders and run them in 1 click.'}</div>
+        ${!q ? '<button type="button" id="btn-empty-new-snippet" class="moba-btn primary">+ New Snippet</button>' : ''}
+      </div>
+    `;
+    listEl.querySelector('#btn-empty-new-snippet')?.addEventListener('click', () => openSnippetModal(null));
+    return;
+  }
+
+  const byCat = new Map();
+  for (const s of filtered) {
+    const cat = (s.category || 'General').trim() || 'General';
+    if (!byCat.has(cat)) byCat.set(cat, []);
+    byCat.get(cat).push(s);
+  }
+
+  const sortedCats = [...byCat.keys()].sort((a, b) => a.localeCompare(b));
+  for (const cat of sortedCats) {
+    const items = byCat.get(cat);
+    const isCollapsed = !q && state.collapsedSnippetCats.has(cat);
+
+    const group = document.createElement('div');
+    group.className = 'snip-cat-group';
+
+    const head = document.createElement('div');
+    head.className = 'snip-cat-head';
+    head.innerHTML = `
+      <span class="snip-cat-left">
+        <span>${isCollapsed ? '&#9656;' : '&#9662;'}</span>
+        <span>${escapeHtmlSafe(cat)}</span>
+      </span>
+      <span class="snip-cat-count">${items.length}</span>
+    `;
+    head.addEventListener('click', () => {
+      if (state.collapsedSnippetCats.has(cat)) state.collapsedSnippetCats.delete(cat);
+      else state.collapsedSnippetCats.add(cat);
+      renderSnippetsList();
+    });
+
+    const body = document.createElement('div');
+    body.className = `snip-cat-items${isCollapsed ? ' collapsed' : ''}`;
+
+    for (const s of items) {
+      const row = document.createElement('div');
+      row.className = 'snip-item';
+      const firstLine = String(s.command || '').split(/\r?\n/)[0] || '';
+      row.title = s.description ? `${s.description}\n\n${s.command}` : s.command;
+      row.innerHTML = `
+        <div class="snip-item-info">
+          <div class="snip-item-name">${escapeHtmlSafe(s.name)}</div>
+          <div class="snip-item-cmd">${escapeHtmlSafe(firstLine)}</div>
+        </div>
+        <button type="button" class="snip-run-btn" title="${s.autoEnter !== false ? 'Run command in terminal' : 'Paste command in terminal'}">&#9654;</button>
+      `;
+
+      row.querySelector('.snip-run-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        runSnippet(s);
+      });
+      row.addEventListener('dblclick', () => runSnippet(s));
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        showContextMenu(e.clientX, e.clientY, [
+          { icon: '<span style="color:#4ade80">&#9654;</span>', label: 'Run in terminal', onClick: () => runSnippet(s, true) },
+          { icon: '<span style="color:#7dd3fc">&#128203;</span>', label: 'Paste without Enter', onClick: () => runSnippet(s, false) },
+          { sep: true },
+          { icon: '<span style="color:#93c5fd">&#9998;</span>', label: 'Edit snippet...', onClick: () => openSnippetModal(s) },
+          {
+            icon: '<span style="color:#cbd5e1">&#128196;</span>',
+            label: 'Duplicate',
+            onClick: async () => {
+              state.snippets = await window.mobaApi.snippets.save({
+                ...s,
+                id: `snip-${Date.now()}`,
+                name: `${s.name} (Copy)`
+              });
+              renderSnippetsList();
+            }
+          },
+          { sep: true },
+          {
+            icon: '<span style="color:#f87171">&#128465;</span>',
+            label: 'Delete',
+            onClick: async () => {
+              state.snippets = await window.mobaApi.snippets.delete(s.id);
+              renderSnippetsList();
+            }
+          }
+        ]);
+      });
+
+      body.appendChild(row);
+    }
+
+    group.appendChild(head);
+    group.appendChild(body);
+    listEl.appendChild(group);
+  }
+}
+
+function openSnippetModal(existing = null) {
+  const titleEl = document.getElementById('snippet-modal-title');
+  if (titleEl) titleEl.textContent = existing ? 'Edit Command Snippet' : 'New Command Snippet';
+
+  const datalist = document.getElementById('snippet-categories-datalist');
+  if (datalist) {
+    const cats = new Set(['General', 'System', 'Docker', 'Logs', 'Network']);
+    for (const s of state.snippets) {
+      if (s.category) cats.add(s.category);
+    }
+    datalist.innerHTML = [...cats]
+      .sort((a, b) => a.localeCompare(b))
+      .map((c) => `<option value="${escapeHtmlSafe(c)}"></option>`)
+      .join('');
+  }
+
+  document.getElementById('snip-id').value = existing?.id || '';
+  document.getElementById('snip-name').value = existing?.name || '';
+  document.getElementById('snip-category').value = existing?.category || 'General';
+  document.getElementById('snip-command').value = existing?.command || '';
+  document.getElementById('snip-desc').value = existing?.description || '';
+  document.getElementById('snip-auto-enter').checked = existing ? existing.autoEnter !== false : true;
+
+  document.getElementById('snippet-modal')?.classList.remove('hidden');
+  setTimeout(() => document.getElementById('snip-name')?.focus(), 20);
+}
+
+function closeSnippetModal() {
+  document.getElementById('snippet-modal')?.classList.add('hidden');
+}
+
+async function saveSnippetFromModal() {
+  const id = document.getElementById('snip-id').value.trim();
+  const payload = {
+    id: id || `snip-${Date.now()}`,
+    name: document.getElementById('snip-name').value.trim() || 'Untitled Snippet',
+    category: document.getElementById('snip-category').value.trim() || 'General',
+    command: document.getElementById('snip-command').value,
+    description: document.getElementById('snip-desc').value.trim(),
+    autoEnter: document.getElementById('snip-auto-enter').checked
+  };
+  state.snippets = await window.mobaApi.snippets.save(payload);
+  closeSnippetModal();
+  renderSnippetsList();
+}
+
 async function init() {
   setupEvents();
   state.settings = await window.mobaApi.settings.get();
@@ -5885,7 +6192,9 @@ async function init() {
   state.customIcons = await window.mobaApi.customIcons.list();
   state.credentials = state.credStatus.unlocked ? await window.mobaApi.credentials.list() : [];
   state.tunnels = await window.mobaApi.tunnels.list();
+  state.snippets = await window.mobaApi.snippets.list();
   updateTunnelToolbarBadge();
+  renderSnippetsList();
 
   renderSessions();
   renderTabs();

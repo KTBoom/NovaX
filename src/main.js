@@ -91,7 +91,8 @@ function createEmptyPortableStore() {
     masterKey: null,
     credentials: null,
     knownHosts: null,
-    tunnels: null
+    tunnels: null,
+    snippets: null
   };
 }
 
@@ -144,6 +145,7 @@ function serializeNovaXIni(store) {
   writePayloadEntry('Credentials', store.credentials);
   writePayloadEntry('KnownHosts', store.knownHosts);
   writeArrayEntries('Tunnels', store.tunnels);
+  writeArrayEntries('Snippets', store.snippets);
 
   return lines.join('\r\n');
 }
@@ -217,6 +219,7 @@ function parseNovaXIni(rawText) {
   store.credentials = readPayloadSection('Credentials');
   store.knownHosts = readPayloadSection('KnownHosts');
   store.tunnels = readArraySection('Tunnels');
+  store.snippets = readArraySection('Snippets');
 
   return store;
 }
@@ -294,7 +297,8 @@ const FILE_TO_STORE_KEY = {
   'master_key.json': 'masterKey',
   'credentials.json': 'credentials',
   'known_hosts.json': 'knownHosts',
-  'tunnels.json': 'tunnels'
+  'tunnels.json': 'tunnels',
+  'snippets.json': 'snippets'
 };
 
 function readStoreSection(fileName, getDefaults) {
@@ -3689,6 +3693,34 @@ function startSshTunnel(tunnelConfig) {
 
   ipcMain.handle('tunnels:stop', (_event, id) => stopSshTunnel(id));
 
+  ipcMain.handle('snippets:list', () => {
+    return readJsonList('snippets.json', () => []);
+  });
+
+  ipcMain.handle('snippets:save', (_event, snippet) => {
+    const list = readJsonList('snippets.json', () => []);
+    const id = snippet?.id || `snip-${Date.now()}`;
+    const nextItem = {
+      id,
+      name: String(snippet?.name || 'Untitled Snippet').trim() || 'Untitled Snippet',
+      category: String(snippet?.category || 'General').trim() || 'General',
+      command: String(snippet?.command || ''),
+      autoEnter: snippet?.autoEnter !== false,
+      description: String(snippet?.description || '').trim()
+    };
+    const idx = list.findIndex((s) => s.id === id);
+    if (idx >= 0) list[idx] = nextItem;
+    else list.push(nextItem);
+    writeJsonList('snippets.json', list);
+    return list;
+  });
+
+  ipcMain.handle('snippets:delete', (_event, id) => {
+    const next = readJsonList('snippets.json', () => []).filter((s) => s.id !== id);
+    writeJsonList('snippets.json', next);
+    return next;
+  });
+
   ipcMain.handle('knownHosts:list', () => {
     const map = loadKnownHosts();
     return Object.entries(map)
@@ -3741,12 +3773,12 @@ function startSshTunnel(tunnelConfig) {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
-});
 
-app.on('before-quit', () => {
-  for (const id of [...activeTunnels.keys()]) {
-    stopSshTunnel(id);
-  }
+  app.on('before-quit', () => {
+    for (const id of [...activeTunnels.keys()]) {
+      stopSshTunnel(id);
+    }
+  });
 });
 
 app.on('window-all-closed', () => {
