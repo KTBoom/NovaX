@@ -642,8 +642,8 @@ function setSplitMode(mode) {
 
   const neededTabs = mode === 'quad' ? 4 : mode === 'single' ? 1 : 2;
   while (state.tabs.length < neededTabs) {
-    const sh = state.settings?.defaultShell || 'powershell.exe';
-    const label = sh === 'cmd.exe' ? 'CMD' : sh === 'pwsh.exe' ? 'PWSH' : 'PowerShell';
+    const sh = state.settings?.defaultShell === 'cmd.exe' ? 'cmd.exe' : 'powershell.exe';
+    const label = sh === 'cmd.exe' ? 'CMD' : 'PowerShell';
     createTerminalTab({ type: 'local', name: `${label} #${state.tabs.length + 1}`, shell: sh }, true);
   }
   activateTab(state.activeTabId === HOME_TAB_ID && state.tabs[0] ? state.tabs[0].id : state.activeTabId);
@@ -652,7 +652,6 @@ function setSplitMode(mode) {
 function shouldShowSftpTab(tab) {
   if (!tab) return false;
   if (tab.protocol === 'telnet' || tab.protocol === 'sftp' || tab.type === 'local') return false;
-  if (tab.protocol === 'ssh' && state.settings?.sshEnableBrowser === false) return false;
   return tab.browserType !== 'none';
 }
 
@@ -1270,7 +1269,7 @@ function createTerminalTab(session, skipActivate = false) {
     id: tabId,
     type: normalizedType,
     protocol: resolvedSession.type || 'ssh',
-    browserType: resolvedSession.browserType || 'sftp',
+    browserType: resolvedSession.browserType || (state.settings?.sshEnableBrowser ? 'sftp' : 'none'),
     followFolder: resolvedSession.followFolder !== undefined ? Boolean(resolvedSession.followFolder) : (state.settings?.followFolder !== false),
     sessionConfig: resolvedSession,
     title: session.name || (normalizedType === 'ssh' ? (resolvedSession.username ? `${resolvedSession.username}@${resolvedSession.host}` : resolvedSession.host || 'SSH') : session.shell || 'PowerShell'),
@@ -1299,7 +1298,7 @@ function createTerminalTab(session, skipActivate = false) {
         }
       });
     } else if (normalizedType === 'ssh') {
-      const browserAllowed = tab.browserType !== 'none' && (tab.protocol !== 'ssh' || state.settings?.sshEnableBrowser !== false);
+      const browserAllowed = tab.browserType !== 'none';
       if (!skipActivate && browserAllowed && state.settings?.sshAutoSwitchBrowser !== false) {
         switchSidebarPanel('sftp');
       }
@@ -1330,16 +1329,43 @@ function createTerminalTab(session, skipActivate = false) {
     mountFullSftpPane(tab);
   }
 
-  const startConnectOrPrompt = () => {
-    if (isSshLike && tab.protocol !== 'telnet' && !resolvedSession.credentialId) {
-      if (!resolvedSession.username) {
+  const startConnectOrPrompt = async () => {
+    const needsUserPrompt = isSshLike && tab.protocol !== 'telnet' && !resolvedSession.credentialId && !resolvedSession.username;
+    const needsPassPrompt = isSshLike && tab.protocol !== 'telnet' && !resolvedSession.credentialId && resolvedSession.username && !resolvedSession.password && !resolvedSession.privateKeyPath;
+
+    if (needsUserPrompt || needsPassPrompt) {
+      const hasGateway = (Array.isArray(resolvedSession.jumpHosts) && resolvedSession.jumpHosts.some((h) => h?.host))
+        || (resolvedSession.proxy && resolvedSession.proxy.type && resolvedSession.proxy.type !== 'none' && resolvedSession.proxy.host);
+
+      if (!hasGateway && resolvedSession.host && window.mobaApi.term.probeSsh) {
+        tab.status = 'connecting';
+        tab.statusLabel = `Connecting to ${resolvedSession.host}:${resolvedSession.port || 22}...`;
+        updateStatusBar();
+        const probe = await window.mobaApi.term.probeSsh({
+          host: resolvedSession.host,
+          port: resolvedSession.port || 22,
+          timeoutMs: 6000
+        });
+        if (!getTab(tabId)) return; // Tab was closed while probing
+        if (!probe?.ok) {
+          const msg = probe?.error || 'Connection failed';
+          tab.status = 'error';
+          tab.statusLabel = msg;
+          term.write(`\r\n\x1b[31mSSH connection error: ${msg}\x1b[0m\r\n\x1b[33mPress R to reconnect session\x1b[0m\r\n`);
+          updateStatusBar();
+          renderSessions();
+          return;
+        }
+      }
+
+      if (needsUserPrompt) {
         tab.pendingPrompt = { stage: 'username', buffer: '' };
         tab.statusLabel = 'Waiting for username...';
         updateStatusBar();
         term.write('login as: ');
         return;
       }
-      if (!resolvedSession.password && !resolvedSession.privateKeyPath) {
+      if (needsPassPrompt) {
         tab.pendingPrompt = { stage: 'password', buffer: '' };
         tab.statusLabel = 'Waiting for password...';
         updateStatusBar();
@@ -2187,6 +2213,23 @@ function renderSessions() {
   }
 }
 
+function setSessionAuthMode(mode) {
+  const isKey = mode === 'key';
+  document.querySelectorAll('#auth-mode-pill .auth-mode-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.authMode === (isKey ? 'key' : 'password'));
+  });
+  document.getElementById('auth-pane-password')?.classList.toggle('hidden', isKey);
+  document.getElementById('auth-pane-key')?.classList.toggle('hidden', !isKey);
+}
+
+function syncSftpModePills(val) {
+  const normalized = val === 'scp' ? 'scp' : val === 'none' ? 'none' : 'sftp';
+  if (els.fieldBrowserType) els.fieldBrowserType.value = normalized;
+  document.querySelectorAll('#sftp-mode-pills .sftp-pill').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.browserVal === normalized);
+  });
+}
+
 function selectWizardType(wizType) {
   const effectiveType = PROTOCOL_DEFAULTS[wizType] ? wizType : 'ssh';
   const info = PROTOCOL_DEFAULTS[effectiveType];
@@ -2199,8 +2242,19 @@ function selectWizardType(wizType) {
   });
 
   const isLocalMode = info.mode === 'local';
+  const isTelnet = effectiveType === 'telnet';
+  const isSftp = effectiveType === 'sftp';
   els.groupSsh.classList.toggle('hidden', isLocalMode);
   els.groupLocal.classList.toggle('hidden', !isLocalMode);
+
+  // Protocol-smart field visibility
+  document.getElementById('auth-mode-pill')?.classList.toggle('hidden', isTelnet || isLocalMode);
+  if (isTelnet) setSessionAuthMode('password');
+  document.getElementById('row-browser-type')?.classList.toggle('hidden', isTelnet || isSftp || isLocalMode);
+  document.getElementById('row-startup-cmd')?.classList.toggle('hidden', isSftp);
+  document.getElementById('lbl-compression')?.classList.toggle('hidden', isTelnet || isLocalMode);
+  document.getElementById('lbl-follow-folder')?.classList.toggle('hidden', isTelnet || isSftp || isLocalMode);
+  document.getElementById('row-ssh-checks')?.classList.toggle('hidden', isTelnet || isLocalMode);
 }
 
 function selectWizardSubtab(subtabName) {
@@ -2456,7 +2510,7 @@ function syncSaveBookmarkDrawer() {
     rowComments?.classList.add('hidden');
     if (titleEl) titleEl.textContent = 'Default bookmark settings (Preset)';
     if (subEl) subEl.textContent = 'Default folder, icon, title lock & tab color for new sessions';
-    card?.classList.add('expanded');
+    card?.classList.add('saved', 'expanded');
     body?.classList.remove('hidden');
     return;
   }
@@ -2467,9 +2521,21 @@ function syncSaveBookmarkDrawer() {
   rowName?.classList.remove('hidden');
   rowComments?.classList.remove('hidden');
   if (titleEl) titleEl.textContent = 'Save session to User sessions tree';
-  if (subEl) subEl.textContent = 'Set bookmark name, folder, icon, comments & tab color';
 
-  const expanded = Boolean(els.fieldSave.checked);
+  const isSaved = Boolean(els.fieldSave.checked);
+  const expanded = Boolean(isSaved && state.bookmarkDrawerOpen);
+  if (subEl) {
+    if (isSaved && !expanded) {
+      const bmName = (els.fieldName?.value || els.fieldHost?.value || '').trim();
+      const bmFolder = (els.fieldFolder?.value || '').trim() || 'Root';
+      subEl.textContent = bmName
+        ? `${bmName} • ${bmFolder} (click to edit details)`
+        : 'Click to edit bookmark name, folder, icon & tab color';
+    } else {
+      subEl.textContent = 'Set bookmark name, folder, icon, comments & tab color';
+    }
+  }
+  card?.classList.toggle('saved', isSaved);
   card?.classList.toggle('expanded', expanded);
   body?.classList.toggle('hidden', !expanded);
 }
@@ -2496,15 +2562,30 @@ function openSessionModal(existing = null, defaultType = 'ssh', isPresetMode = f
   els.fieldHost.placeholder = isPresetMode ? '(Preset — set per session)' : '';
 
   const folderDatalist = document.getElementById('existing-folders-datalist');
+  const folderPicker = document.getElementById('field-folder-picker');
+  const uniqueFolders = [...new Set([...(state.folders || []), ...(state.sessions || []).map((s) => s.folder)].filter(Boolean))].sort();
   if (folderDatalist) {
     folderDatalist.innerHTML = '';
-    for (const f of state.folders || []) {
-      if (!f) continue;
+    for (const f of uniqueFolders) {
       const opt = document.createElement('option');
       opt.value = f;
       folderDatalist.appendChild(opt);
     }
   }
+  if (folderPicker) {
+    folderPicker.innerHTML = '<option value="">(Root — User sessions)</option>';
+    for (const f of uniqueFolders) {
+      const opt = document.createElement('option');
+      opt.value = f;
+      opt.textContent = f;
+      folderPicker.appendChild(opt);
+    }
+    folderPicker.value = uniqueFolders.includes(src?.folder) ? src.folder : '';
+  }
+
+  // Always reset password visibility to masked when opening modal
+  els.fieldPassword.type = 'password';
+  document.getElementById('btn-toggle-session-pw')?.classList.remove('active');
 
   els.fieldId.value = isPresetMode ? '' : (existing?.id || '');
   els.fieldName.value = isPresetMode ? '' : (existing?.name || '');
@@ -2516,10 +2597,13 @@ function openSessionModal(existing = null, defaultType = 'ssh', isPresetMode = f
   els.fieldUsername.value = src?.username !== undefined ? src.username : defLogin;
   els.fieldPassword.value = src?.password || '';
   els.fieldKeypath.value = src?.privateKeyPath || '';
+  setSessionAuthMode((src?.privateKeyPath && !src?.password) ? 'key' : 'password');
   if (els.fieldBrowserType) {
-    const defBrowser = state.settings?.sshEnableBrowser === false ? 'none' : 'sftp';
-    els.fieldBrowserType.value = src?.browserType || defBrowser;
+    const defBrowser = state.settings?.sshEnableBrowser ? 'sftp' : 'none';
+    syncSftpModePills(src?.browserType || defBrowser);
   }
+  document.getElementById('session-more-drawer')?.classList.add('hidden');
+  document.getElementById('btn-session-more-opts')?.classList.remove('open');
   els.fieldStartupCmd.value = src?.startupCmd || '';
   state.editingJumpHosts = Array.isArray(src?.jumpHosts)
     ? src.jumpHosts.map((h) => ({ ...h }))
@@ -2551,8 +2635,9 @@ function openSessionModal(existing = null, defaultType = 'ssh', isPresetMode = f
   if (els.chkFollowFolder) els.chkFollowFolder.checked = src?.followFolder !== undefined ? Boolean(src.followFolder) : (state.settings?.followFolder !== false);
   if (els.chkSshKeepalive) els.chkSshKeepalive.checked = src?.sshKeepalive !== undefined ? Boolean(src.sshKeepalive) : (state.settings?.sshKeepalive !== false);
 
-  const shouldAutoExpandSave = isPresetMode || isEditingSaved || Boolean(existing?.folder) || Boolean(existing?._keepSaveChecked);
-  els.fieldSave.checked = shouldAutoExpandSave;
+  const shouldCheckSave = isPresetMode || isEditingSaved || Boolean(existing?.folder) || Boolean(existing?._keepSaveChecked);
+  els.fieldSave.checked = shouldCheckSave;
+  state.bookmarkDrawerOpen = isPresetMode || (!isEditingSaved && shouldCheckSave);
   syncSaveBookmarkDrawer();
 
   selectWizardType(type);
@@ -2863,9 +2948,9 @@ function openSettingsModal() {
   if (setBksp) setBksp.checked = Boolean(s.backspaceCtrlH);
   if (setWinPath) setWinPath.checked = s.useWindowsPath !== false;
   if (setPromptType) {
-    setPromptType.value = s.promptType === 'classic' ? 'standard' : (s.promptType || 'modern');
+    setPromptType.value = s.promptType === 'classic' ? 'standard' : (s.promptType || 'standard');
   }
-  if (setSshBrowser) setSshBrowser.checked = s.sshEnableBrowser !== false;
+  if (setSshBrowser) setSshBrowser.checked = Boolean(s.sshEnableBrowser);
   if (setSshAutoSwitch) setSshAutoSwitch.checked = s.sshAutoSwitchBrowser !== false;
   if (setSshMon) setSshMon.checked = s.sshRemoteMonitoring !== false;
   if (setSshDates) setSshDates.checked = s.sshPreserveDates !== false;
@@ -3862,8 +3947,8 @@ function toggleSidebar(forceCollapsed) {
 function setupEvents() {
   const openNewSsh = () => openSessionModal(null, 'ssh');
   const openQuickLocal = () => {
-    const sh = state.settings?.defaultShell || 'powershell.exe';
-    const tabLabel = sh === 'cmd.exe' ? 'Command Prompt' : sh === 'pwsh.exe' ? 'PowerShell 7' : 'Windows PowerShell';
+    const sh = state.settings?.defaultShell === 'cmd.exe' ? 'cmd.exe' : 'powershell.exe';
+    const tabLabel = sh === 'cmd.exe' ? 'Command Prompt' : 'Windows PowerShell';
     return createTerminalTab({ type: 'local', name: tabLabel, shell: sh });
   };
 
@@ -4006,6 +4091,26 @@ function setupEvents() {
   document.getElementById('btn-sftp-open-local').addEventListener('click', openQuickLocal);
   document.getElementById('btn-settings').addEventListener('click', openSettingsModal);
   document.getElementById('btn-manage-credentials').addEventListener('click', () => openCredentialsModal('credential'));
+  document.getElementById('btn-toggle-session-pw')?.addEventListener('click', (e) => {
+    const isHidden = els.fieldPassword.type === 'password';
+    els.fieldPassword.type = isHidden ? 'text' : 'password';
+    e.currentTarget.classList.toggle('active', isHidden);
+  });
+  document.getElementById('field-folder-picker')?.addEventListener('change', (e) => {
+    els.fieldFolder.value = e.target.value;
+  });
+  document.querySelectorAll('#auth-mode-pill .auth-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setSessionAuthMode(btn.dataset.authMode));
+  });
+  document.querySelectorAll('#sftp-mode-pills .sftp-pill').forEach((btn) => {
+    btn.addEventListener('click', () => syncSftpModePills(btn.dataset.browserVal));
+  });
+  document.getElementById('btn-session-more-opts')?.addEventListener('click', (e) => {
+    const drawer = document.getElementById('session-more-drawer');
+    if (!drawer) return;
+    const willOpen = drawer.classList.toggle('hidden') === false;
+    e.currentTarget.classList.toggle('open', willOpen);
+  });
 
   // Global Settings & Master Password events
   document.getElementById('btn-settings-close')?.addEventListener('click', closeSettingsModal);
@@ -4333,7 +4438,7 @@ function setupEvents() {
       logType: document.getElementById('set-log-type')?.value || 'printable',
       backspaceCtrlH: Boolean(document.getElementById('set-backspace-ctrlh')?.checked),
       useWindowsPath: Boolean(document.getElementById('set-use-win-path')?.checked),
-      promptType: document.getElementById('set-prompt-type')?.value || 'modern',
+      promptType: document.getElementById('set-prompt-type')?.value || 'standard',
       sshEnableBrowser: Boolean(document.getElementById('set-ssh-enable-browser')?.checked),
       sshAutoSwitchBrowser: Boolean(document.getElementById('set-ssh-auto-switch-browser')?.checked),
       sshRemoteMonitoring: Boolean(document.getElementById('set-ssh-remote-monitoring')?.checked),
@@ -4490,7 +4595,21 @@ function setupEvents() {
     persistLastOpenSessions();
   });
 
-  els.fieldSave?.addEventListener('change', syncSaveBookmarkDrawer);
+  els.fieldSave?.addEventListener('change', () => {
+    state.bookmarkDrawerOpen = Boolean(els.fieldSave.checked);
+    syncSaveBookmarkDrawer();
+  });
+  document.getElementById('save-bookmark-header')?.addEventListener('click', (e) => {
+    if (e.target.closest('.save-bookmark-switch-wrap')) return;
+    if (state.editingPresetMode) return;
+    if (!els.fieldSave.checked) {
+      els.fieldSave.checked = true;
+      state.bookmarkDrawerOpen = true;
+    } else {
+      state.bookmarkDrawerOpen = !state.bookmarkDrawerOpen;
+    }
+    syncSaveBookmarkDrawer();
+  });
 
   // Session Wizard buttons & subtabs
   document.querySelectorAll('.wiz-type-btn').forEach((btn) => {

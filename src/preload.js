@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('mobaApi', {
     openLocal: (payload) => ipcRenderer.invoke('term:openLocal', payload),
     openSsh: (payload) => ipcRenderer.invoke('term:openSsh', payload),
     openTelnet: (payload) => ipcRenderer.invoke('term:openTelnet', payload),
+    probeSsh: (payload) => ipcRenderer.invoke('term:probeSsh', payload),
     write: (tabId, data) => ipcRenderer.send('term:write', { tabId, data }),
     resize: (tabId, cols, rows) => ipcRenderer.send('term:resize', { tabId, cols, rows }),
     close: (tabId) => ipcRenderer.send('term:close', { tabId }),

@@ -632,11 +632,11 @@ function getDefaultSettings() {
     logType: 'printable',
     backspaceCtrlH: false,
     useWindowsPath: true,
-    promptType: 'modern',
+    promptType: 'standard',
     followFolder: true,
     savePasswordsMode: 'ask',
     savePassphrases: false,
-    sshEnableBrowser: true,
+    sshEnableBrowser: false,
     sshAutoSwitchBrowser: true,
     sshRemoteMonitoring: true,
     sshPreserveDates: true,
@@ -1255,7 +1255,7 @@ function buildLocalShellLaunch(shell, settings, baseEnv) {
     const sysRoot = process.env.SystemRoot || 'C:\\Windows';
     termEnv.PATH = `${sysRoot}\\System32;${sysRoot};${sysRoot}\\System32\\Wbem;${sysRoot}\\System32\\WindowsPowerShell\\v1.0\\`;
   }
-  const promptMode = settings.promptType || 'modern';
+  const promptMode = settings.promptType || 'standard';
   const lower = String(shell || '').toLowerCase();
   let shellArgs = [];
 
@@ -2753,6 +2753,23 @@ app.whenReady().then(() => {
   ipcMain.handle('term:openLocal', (_event, payload) => openLocalTerminal(payload));
   ipcMain.handle('term:openSsh', (_event, payload) => openSshTerminal(payload));
   ipcMain.handle('term:openTelnet', (_event, payload) => openTelnetTerminal(payload));
+  ipcMain.handle('term:probeSsh', (_event, { host, port = 22, timeoutMs = 6000 }) => {
+    return new Promise((resolve) => {
+      if (!host) return resolve({ ok: false, error: 'Missing host.' });
+      let done = false;
+      const finish = (res) => {
+        if (done) return;
+        done = true;
+        try { sock.destroy(); } catch {}
+        resolve(res);
+      };
+      const sock = net.createConnection({ host: String(host).trim(), port: Number(port) || 22 });
+      sock.setTimeout(Number(timeoutMs) || 6000);
+      sock.once('connect', () => finish({ ok: true }));
+      sock.once('timeout', () => finish({ ok: false, error: `Connection timed out (${host}:${Number(port) || 22})` }));
+      sock.once('error', (err) => finish({ ok: false, error: err.message || 'Connection failed' }));
+    });
+  });
 
   ipcMain.on('term:write', (_event, { tabId, data }) => {
     const entry = terminals.get(tabId);
