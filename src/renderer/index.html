@@ -79,6 +79,20 @@
           <span class="tool-label">MultiExec</span>
         </button>
 
+        <button id="btn-tunnels" class="tool-btn" title="SSH Tunneling (Local -L, Remote -R, Dynamic SOCKS5 -D Port Forwarding)">
+          <span class="tool-svg">
+            <svg viewBox="0 0 32 32" width="26" height="26">
+              <rect x="2.5" y="10" width="8.5" height="12" rx="2" fill="#1e293b" stroke="#38bdf8" stroke-width="1.8"/>
+              <rect x="21" y="10" width="8.5" height="12" rx="2" fill="#1e293b" stroke="#a78bfa" stroke-width="1.8"/>
+              <path d="M11 13.5h10M11 18.5h10" stroke="#22c55e" stroke-width="2" stroke-linecap="round"/>
+              <polygon points="19.5,11 23,13.5 19.5,16" fill="#22c55e"/>
+              <polygon points="12.5,16 9,18.5 12.5,21" fill="#38bdf8"/>
+            </svg>
+          </span>
+          <span class="tool-label">Tunneling</span>
+          <span id="tunnels-active-badge" class="tool-badge hidden">0</span>
+        </button>
+
         <button id="btn-settings" class="tool-btn" title="NovaX Configuration">
           <span class="tool-svg">
             <svg viewBox="0 0 32 32" width="26" height="26">
@@ -1481,6 +1495,179 @@
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- SSH Tunneling Manager Modal (Draft 1: Visual Flow Cards) -->
+  <div id="tunnels-modal" class="modal-backdrop hidden">
+    <div class="modal tunnels-modal">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-title-icon">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
+              <rect x="2" y="7" width="6" height="10" rx="1.5" stroke="#38bdf8" stroke-width="1.8"/>
+              <rect x="16" y="7" width="6" height="10" rx="1.5" stroke="#a78bfa" stroke-width="1.8"/>
+              <path d="M8 10h8M8 14h8" stroke="#22c55e" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <h2>SSH Tunneling Manager</h2>
+          <span id="tunnels-summary-pill" class="tunnels-summary-pill">0 Running</span>
+        </div>
+        <button type="button" id="btn-tunnels-close" class="mini-btn">x</button>
+      </div>
+      <div class="modal-body tunnels-modal-body">
+        <div id="tunnels-list" class="tunnels-list"></div>
+      </div>
+      <div class="modal-footer tunnels-modal-footer">
+        <span class="editor-hint">Local (-L), Remote (-R), and Dynamic SOCKS5 (-D) port forwarding</span>
+        <div class="modal-btns">
+          <button type="button" id="btn-new-tunnel" class="moba-btn primary">+ New SSH Tunnel</button>
+          <button type="button" id="btn-tunnels-close-footer" class="moba-btn">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- New / Edit SSH Tunnel Visual Diagram Wizard Modal -->
+  <div id="tunnel-editor-modal" class="modal-backdrop hidden">
+    <div class="modal tunnel-wizard-modal">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-title-icon">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
+              <path d="M4 12h16M14 6l6 6-6 6" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <h2 id="tun-editor-title">New SSH Tunnel</h2>
+        </div>
+        <button type="button" id="btn-tun-editor-close" class="mini-btn">x</button>
+      </div>
+      <form id="tunnel-editor-form" class="modal-body tunnel-wizard-body">
+        <input type="hidden" id="tun-id" />
+
+        <div class="tun-top-row">
+          <div class="form-row" style="flex:1.2">
+            <label for="tun-name">Tunnel Name</label>
+            <input id="tun-name" type="text" placeholder="e.g. Prod Postgres DB" required />
+          </div>
+          <div class="form-row" style="flex:1">
+            <label for="tun-session-pick">Quick-fill from Saved SSH Session</label>
+            <select id="tun-session-pick">
+              <option value="">— Manual SSH server —</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="tun-mode-tabs" role="tablist">
+          <button type="button" class="tun-mode-tab active" data-tun-mode="L">
+            <span class="tun-mode-tag type-L">-L</span>
+            <span>Local Port Forwarding</span>
+          </button>
+          <button type="button" class="tun-mode-tab" data-tun-mode="R">
+            <span class="tun-mode-tag type-R">-R</span>
+            <span>Remote Port Forwarding</span>
+          </button>
+          <button type="button" class="tun-mode-tab" data-tun-mode="D">
+            <span class="tun-mode-tag type-D">-D</span>
+            <span>Dynamic SOCKS5 Proxy</span>
+          </button>
+        </div>
+
+        <div id="tun-mode-desc" class="tun-mode-desc">
+          Forward a local port on your PC through the SSH server to reach a remote service (e.g. Database, Redis, Internal Web UI).
+        </div>
+
+        <div class="tun-diagram-grid">
+          <!-- Left Box: Local PC -->
+          <div class="tun-dbox tun-dbox-local">
+            <div class="tun-dbox-head">
+              <span class="tun-dbox-dot local"></span>
+              <span id="tun-local-box-title">My PC (Local)</span>
+            </div>
+            <div class="form-row">
+              <label for="tun-bind-addr" id="tun-bind-lbl">Bind Address</label>
+              <input id="tun-bind-addr" type="text" value="127.0.0.1" placeholder="127.0.0.1" />
+            </div>
+            <div class="form-row">
+              <label for="tun-local-port" id="tun-local-port-lbl">Forwarded Port</label>
+              <input id="tun-local-port" type="number" min="1" max="65535" placeholder="5432" required />
+            </div>
+          </div>
+
+          <div id="tun-arrow-1" class="tun-darrow">━━━►</div>
+
+          <!-- Center Box: SSH Server -->
+          <div class="tun-dbox tun-dbox-ssh">
+            <div class="tun-dbox-head">
+              <span class="tun-dbox-dot ssh"></span>
+              <span>SSH Server (Gateway)</span>
+            </div>
+            <div class="tun-ssh-host-row">
+              <div class="form-row" style="flex:1">
+                <label for="tun-ssh-host">SSH Host</label>
+                <input id="tun-ssh-host" type="text" placeholder="10.0.1.50" required />
+              </div>
+              <div class="form-row" style="width:68px">
+                <label for="tun-ssh-port">Port</label>
+                <input id="tun-ssh-port" type="number" min="1" max="65535" value="22" required />
+              </div>
+            </div>
+            <div class="tun-ssh-host-row">
+              <div class="form-row" style="flex:1">
+                <label for="tun-ssh-user">Username</label>
+                <input id="tun-ssh-user" type="text" placeholder="root" required />
+              </div>
+              <div class="form-row" style="flex:1">
+                <label for="tun-ssh-pass">Password</label>
+                <input id="tun-ssh-pass" type="password" placeholder="(from session / key)" />
+              </div>
+            </div>
+            <div class="form-row">
+              <label for="tun-ssh-key">Private Key (optional)</label>
+              <div class="inline-picker">
+                <input id="tun-ssh-key" type="text" placeholder="Path to id_rsa / .pem" style="flex:1" />
+                <button type="button" id="btn-tun-browse-key" class="mini-btn" title="Browse Private Key">...</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="tun-arrow-2" class="tun-darrow">━━━►</div>
+
+          <!-- Right Box: Remote Target / SOCKS5 -->
+          <div class="tun-dbox tun-dbox-remote">
+            <div class="tun-dbox-head">
+              <span class="tun-dbox-dot remote"></span>
+              <span id="tun-remote-box-title">Remote Target</span>
+            </div>
+            <div id="tun-remote-fields">
+              <div class="form-row">
+                <label for="tun-remote-host" id="tun-remote-host-lbl">Remote Host</label>
+                <input id="tun-remote-host" type="text" value="127.0.0.1" placeholder="127.0.0.1" />
+              </div>
+              <div class="form-row">
+                <label for="tun-remote-port" id="tun-remote-port-lbl">Remote Port</label>
+                <input id="tun-remote-port" type="number" min="1" max="65535" placeholder="5432" />
+              </div>
+            </div>
+            <div id="tun-socks-info" class="tun-socks-info hidden">
+              <div class="tun-socks-badge">SOCKS5 Dynamic</div>
+              <p>Any app configured to use <code>127.0.0.1:<span id="tun-socks-port-preview">1080</span></code> as its SOCKS5 proxy will route traffic securely through the SSH server.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer tunnel-wizard-footer">
+          <label class="checkbox-inline">
+            <input id="tun-autostart" type="checkbox" />
+            <span>Auto-start tunnel on NovaX launch</span>
+          </label>
+          <div class="modal-btns">
+            <button type="submit" id="btn-tun-save" class="moba-btn">Save</button>
+            <button type="button" id="btn-tun-save-start" class="moba-btn primary">&#9654; Save &amp; Start</button>
+            <button type="button" id="btn-tun-cancel" class="moba-btn">Cancel</button>
+          </div>
+        </div>
+      </form>
     </div>
   </div>
 

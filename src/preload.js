@@ -122,5 +122,17 @@ contextBridge.exposeInMainWorld('mobaApi', {
     },
     respondHostKey: (requestId, decision) =>
       ipcRenderer.send('ssh:hostKeyResponse', { requestId, decision })
+  },
+  tunnels: {
+    list: () => ipcRenderer.invoke('tunnels:list'),
+    save: (tunnel) => ipcRenderer.invoke('tunnels:save', tunnel),
+    delete: (id) => ipcRenderer.invoke('tunnels:delete', id),
+    start: (id) => ipcRenderer.invoke('tunnels:start', id),
+    stop: (id) => ipcRenderer.invoke('tunnels:stop', id),
+    onStatus: (cb) => {
+      const listener = (_e, payload) => cb(payload);
+      ipcRenderer.on('tunnels:status', listener);
+      return () => ipcRenderer.removeListener('tunnels:status', listener);
+    }
   }
 });

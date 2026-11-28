@@ -90,7 +90,8 @@ function createEmptyPortableStore() {
     lastSessions: null,
     masterKey: null,
     credentials: null,
-    knownHosts: null
+    knownHosts: null,
+    tunnels: null
   };
 }
 
@@ -142,6 +143,7 @@ function serializeNovaXIni(store) {
   writePayloadEntry('MasterKey', store.masterKey);
   writePayloadEntry('Credentials', store.credentials);
   writePayloadEntry('KnownHosts', store.knownHosts);
+  writeArrayEntries('Tunnels', store.tunnels);
 
   return lines.join('\r\n');
 }
@@ -214,6 +216,7 @@ function parseNovaXIni(rawText) {
   store.masterKey = readPayloadSection('MasterKey');
   store.credentials = readPayloadSection('Credentials');
   store.knownHosts = readPayloadSection('KnownHosts');
+  store.tunnels = readArraySection('Tunnels');
 
   return store;
 }
@@ -290,7 +293,8 @@ const FILE_TO_STORE_KEY = {
   'settings.json': 'settings',
   'master_key.json': 'masterKey',
   'credentials.json': 'credentials',
-  'known_hosts.json': 'knownHosts'
+  'known_hosts.json': 'knownHosts',
+  'tunnels.json': 'tunnels'
 };
 
 function readStoreSection(fileName, getDefaults) {
@@ -975,6 +979,16 @@ function ensureStoreSecretsProtected(store) {
       return s;
     });
     store.lastSessions = cleaned;
+  }
+
+  if (Array.isArray(store.tunnels)) {
+    store.tunnels = store.tunnels.map((t) => {
+      if (hasPlaintextSessionSecret(t)) {
+        dirty = true;
+        return protectSessionSecrets(t, t);
+      }
+      return t;
+    });
   }
 
   if (Array.isArray(store.credentials)) {
@@ -3331,6 +3345,350 @@ app.whenReady().then(() => {
     return { ok: true, localPath: tempFile, mode: 'remote-sync' };
   });
 
+const activeTunnels = new Map();
+
+function loadTunnels() {
+  const raw = readJsonList('tunnels.json', () => []);
+  return raw.map((t) => revealSessionSecrets(t));
+}
+
+function saveTunnels(list) {
+  const existing = readJsonList('tunnels.json', () => []);
+  const byId = new Map(existing.map((t) => [t.id, t]));
+  const protectedList = (Array.isArray(list) ? list : []).map((t) =>
+    protectSessionSecrets(t, byId.get(t.id))
+  );
+  writeJsonList('tunnels.json', protectedList);
+  return loadTunnels();
+}
+
+function getTunnelRuntimeSnapshot(id) {
+  const rt = activeTunnels.get(id);
+  if (!rt) return { status: 'stopped', activeConns: 0, error: '' };
+  return { status: rt.status, activeConns: rt.activeConns || 0, error: rt.error || '' };
+}
+
+function emitTunnelStatus(id) {
+  sendToRenderer('tunnels:status', { id, ...getTunnelRuntimeSnapshot(id) });
+}
+
+function stopSshTunnel(id) {
+  const rt = activeTunnels.get(id);
+  if (!rt) return { ok: true };
+  activeTunnels.delete(id);
+  try {
+    if (rt.sockets) {
+      for (const s of rt.sockets) {
+        try { s.destroy(); } catch {}
+      }
+    }
+    if (rt.server) {
+      try { rt.server.close(); } catch {}
+    }
+    if (rt.client) {
+      try { rt.client.end(); } catch {}
+    }
+  } catch {}
+  emitTunnelStatus(id);
+  return { ok: true };
+}
+
+function handleSocks5Client(sock, sshClient, rt, onConnDelta) {
+  let stage = 'greeting';
+  let buf = Buffer.alloc(0);
+
+  const onData = (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    if (stage === 'greeting') {
+      if (buf.length < 2) return;
+      const nMethods = buf[1];
+      if (buf.length < 2 + nMethods) return;
+      if (buf[0] !== 0x05) {
+        sock.destroy();
+        return;
+      }
+      buf = buf.subarray(2 + nMethods);
+      stage = 'request';
+      sock.write(Buffer.from([0x05, 0x00]));
+      if (buf.length === 0) return;
+    }
+
+    if (stage === 'request') {
+      if (buf.length < 4) return;
+      const ver = buf[0];
+      const cmd = buf[1];
+      const atyp = buf[3];
+      if (ver !== 0x05 || cmd !== 0x01) {
+        sock.end(Buffer.from([0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+        return;
+      }
+      let targetHost = '';
+      let portOffset = 0;
+      if (atyp === 0x01) {
+        if (buf.length < 10) return;
+        targetHost = `${buf[4]}.${buf[5]}.${buf[6]}.${buf[7]}`;
+        portOffset = 8;
+      } else if (atyp === 0x03) {
+        if (buf.length < 5) return;
+        const len = buf[4];
+        if (buf.length < 5 + len + 2) return;
+        targetHost = buf.subarray(5, 5 + len).toString('utf8');
+        portOffset = 5 + len;
+      } else if (atyp === 0x04) {
+        if (buf.length < 22) return;
+        const parts = [];
+        for (let i = 0; i < 16; i += 2) parts.push(buf.readUInt16BE(4 + i).toString(16));
+        targetHost = parts.join(':');
+        portOffset = 20;
+      } else {
+        sock.end(Buffer.from([0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+        return;
+      }
+      const targetPort = buf.readUInt16BE(portOffset);
+      const leftover = buf.subarray(portOffset + 2);
+      sock.removeListener('data', onData);
+      stage = 'piping';
+
+      sshClient.forwardOut(sock.remoteAddress || '127.0.0.1', sock.remotePort || 0, targetHost, targetPort, (err, stream) => {
+        if (err) {
+          try { sock.end(Buffer.from([0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0])); } catch {}
+          return;
+        }
+        onConnDelta(1);
+        let closed = false;
+        const cleanup = () => {
+          if (closed) return;
+          closed = true;
+          onConnDelta(-1);
+          try { sock.destroy(); } catch {}
+          try { stream.end(); } catch {}
+        };
+        sock.on('close', cleanup);
+        sock.on('error', cleanup);
+        stream.on('close', cleanup);
+        stream.on('error', cleanup);
+        sock.write(Buffer.from([0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+        if (leftover.length > 0) stream.write(leftover);
+        sock.pipe(stream);
+        stream.pipe(sock);
+      });
+    }
+  };
+
+  sock.on('data', onData);
+}
+
+function startSshTunnel(tunnelConfig) {
+  const id = tunnelConfig?.id;
+  if (!id) return Promise.resolve({ ok: false, error: 'Missing tunnel ID.' });
+  stopSshTunnel(id);
+
+  const client = new SshClient();
+  const rt = {
+    id,
+    config: tunnelConfig,
+    client,
+    server: null,
+    sockets: new Set(),
+    status: 'connecting',
+    activeConns: 0,
+    error: ''
+  };
+  activeTunnels.set(id, rt);
+  emitTunnelStatus(id);
+
+  const bumpConns = (delta) => {
+    if (activeTunnels.get(id) !== rt) return;
+    rt.activeConns = Math.max(0, (rt.activeConns || 0) + delta);
+    emitTunnelStatus(id);
+  };
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (res) => {
+      if (!settled) {
+        settled = true;
+        resolve(res);
+      }
+    };
+
+    const fail = (msg) => {
+      if (activeTunnels.get(id) === rt) {
+        rt.status = 'error';
+        rt.error = msg;
+        try { if (rt.server) rt.server.close(); } catch {}
+        try { rt.client.end(); } catch {}
+        emitTunnelStatus(id);
+      }
+      finish({ ok: false, error: msg });
+    };
+
+    client.on('error', (err) => fail(err.message || 'SSH connection error'));
+    client.on('close', () => {
+      if (activeTunnels.get(id) === rt && rt.status !== 'error') {
+        stopSshTunnel(id);
+      }
+    });
+
+    client.on('ready', () => {
+      const mode = String(tunnelConfig.mode || 'L').toUpperCase();
+      const bindAddr = (tunnelConfig.bindAddress || '127.0.0.1').trim() || '127.0.0.1';
+      const localPort = Number(tunnelConfig.localPort) || 0;
+      const remoteHost = (tunnelConfig.remoteHost || '127.0.0.1').trim() || '127.0.0.1';
+      const remotePort = Number(tunnelConfig.remotePort) || 0;
+
+      if (mode === 'L' || mode === 'D') {
+        if (!localPort) return fail('Invalid local port.');
+        const server = net.createServer((sock) => {
+          rt.sockets.add(sock);
+          sock.once('close', () => rt.sockets.delete(sock));
+          if (mode === 'D') {
+            handleSocks5Client(sock, client, rt, bumpConns);
+          } else {
+            client.forwardOut(sock.remoteAddress || '127.0.0.1', sock.remotePort || 0, remoteHost, remotePort, (err, stream) => {
+              if (err) {
+                try { sock.destroy(); } catch {}
+                return;
+              }
+              bumpConns(1);
+              let closed = false;
+              const cleanup = () => {
+                if (closed) return;
+                closed = true;
+                bumpConns(-1);
+                try { sock.destroy(); } catch {}
+                try { stream.end(); } catch {}
+              };
+              sock.on('close', cleanup);
+              sock.on('error', cleanup);
+              stream.on('close', cleanup);
+              stream.on('error', cleanup);
+              sock.pipe(stream);
+              stream.pipe(sock);
+            });
+          }
+        });
+        rt.server = server;
+        server.on('error', (err) => fail(`Local port ${localPort}: ${err.message}`));
+        server.listen(localPort, bindAddr, () => {
+          rt.status = 'running';
+          rt.error = '';
+          emitTunnelStatus(id);
+          finish({ ok: true });
+        });
+      } else if (mode === 'R') {
+        if (!remotePort || !localPort) return fail('Invalid remote or local port.');
+        client.on('tcp connection', (_info, accept) => {
+          const stream = accept();
+          const localSock = net.createConnection({ host: bindAddr, port: localPort });
+          rt.sockets.add(localSock);
+          bumpConns(1);
+          let closed = false;
+          const cleanup = () => {
+            if (closed) return;
+            closed = true;
+            rt.sockets.delete(localSock);
+            bumpConns(-1);
+            try { localSock.destroy(); } catch {}
+            try { stream.end(); } catch {}
+          };
+          localSock.on('close', cleanup);
+          localSock.on('error', cleanup);
+          stream.on('close', cleanup);
+          stream.on('error', cleanup);
+          stream.pipe(localSock);
+          localSock.pipe(stream);
+        });
+        client.forwardIn(remoteHost, remotePort, (err) => {
+          if (err) return fail(`Remote forward ${remoteHost}:${remotePort}: ${err.message}`);
+          rt.status = 'running';
+          rt.error = '';
+          emitTunnelStatus(id);
+          finish({ ok: true });
+        });
+      } else {
+        fail(`Unsupported tunnel mode: ${mode}`);
+      }
+    });
+
+    let resolvedUser = tunnelConfig.sshUsername || 'root';
+    let resolvedPass = tunnelConfig.password || tunnelConfig.sshPassword || '';
+    let resolvedKeyPath = tunnelConfig.privateKeyPath || tunnelConfig.sshPrivateKeyPath || '';
+    let resolvedPassphrase = tunnelConfig.passphrase || '';
+    if (tunnelConfig.sessionId) {
+      const matchedSess = loadSessions().find((s) => s.id === tunnelConfig.sessionId);
+      if (matchedSess) {
+        if (!resolvedPass && matchedSess.password) resolvedPass = matchedSess.password;
+        if (!resolvedKeyPath && matchedSess.privateKeyPath) {
+          resolvedKeyPath = matchedSess.privateKeyPath;
+          if (!resolvedPassphrase && matchedSess.passphrase) resolvedPassphrase = matchedSess.passphrase;
+        }
+        if (matchedSess.credentialId && !resolvedPass) {
+          const cred = loadCredentials().find((c) => c.id === matchedSess.credentialId);
+          if (cred) {
+            if (!resolvedUser) resolvedUser = cred.username;
+            if (!resolvedPass) resolvedPass = cred.password;
+          }
+        }
+      }
+    }
+
+    let kbdUsed = false;
+    client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finishPrompts) => {
+      if (!kbdUsed && Array.isArray(prompts) && prompts.length === 1 && resolvedPass) {
+        kbdUsed = true;
+        finishPrompts([resolvedPass]);
+      } else {
+        finishPrompts([]);
+      }
+    });
+
+    const connectOpts = buildSshConnectOpts({
+      host: tunnelConfig.sshHost,
+      port: Number(tunnelConfig.sshPort) || 22,
+      username: resolvedUser,
+      password: resolvedPass,
+      privateKeyPath: resolvedKeyPath,
+      passphrase: resolvedPassphrase,
+      sshKeepalive: true
+    }, resolvedUser, resolvedPass);
+
+    try {
+      client.connect(connectOpts);
+    } catch (err) {
+      fail(err.message || 'SSH connect error');
+    }
+  });
+}
+
+  ipcMain.handle('tunnels:list', () => {
+    return loadTunnels().map((t) => ({ ...t, ...getTunnelRuntimeSnapshot(t.id) }));
+  });
+
+  ipcMain.handle('tunnels:save', (_event, tunnel) => {
+    const list = loadTunnels();
+    const id = tunnel.id || `tun-${Date.now()}`;
+    const nextItem = { ...tunnel, id };
+    const idx = list.findIndex((t) => t.id === id);
+    if (idx >= 0) list[idx] = nextItem;
+    else list.push(nextItem);
+    return saveTunnels(list).map((t) => ({ ...t, ...getTunnelRuntimeSnapshot(t.id) }));
+  });
+
+  ipcMain.handle('tunnels:delete', (_event, id) => {
+    stopSshTunnel(id);
+    const next = loadTunnels().filter((t) => t.id !== id);
+    return saveTunnels(next).map((t) => ({ ...t, ...getTunnelRuntimeSnapshot(t.id) }));
+  });
+
+  ipcMain.handle('tunnels:start', (_event, id) => {
+    const found = loadTunnels().find((t) => t.id === id);
+    if (!found) return { ok: false, error: 'Tunnel not found.' };
+    return startSshTunnel(found);
+  });
+
+  ipcMain.handle('tunnels:stop', (_event, id) => stopSshTunnel(id));
+
   ipcMain.handle('knownHosts:list', () => {
     const map = loadKnownHosts();
     return Object.entries(map)
@@ -3372,9 +3730,23 @@ app.whenReady().then(() => {
 
   createWindow();
 
+  if (!process.argv.includes('--smoke-test')) {
+    setTimeout(() => {
+      for (const tun of loadTunnels()) {
+        if (tun.autoStart) startSshTunnel(tun).catch(() => {});
+      }
+    }, 1500);
+  }
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on('before-quit', () => {
+  for (const id of [...activeTunnels.keys()]) {
+    stopSshTunnel(id);
+  }
 });
 
 app.on('window-all-closed', () => {
