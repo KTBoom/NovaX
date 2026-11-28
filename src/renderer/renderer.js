@@ -402,6 +402,7 @@ function askInputModal({ title = 'Input', label = 'Value', defaultValue = '', pl
 }
 
 const CLOSE_OTHER_TABS_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none"><path d="M1.8 5.5c0-.83.67-1.5 1.5-1.5h4.9c.83 0 1.5.67 1.5 1.5v6H3.3c-.83 0-1.5-.67-1.5-1.5v-4.5Z" stroke="#94a3b8" stroke-width="1.3"/><path d="M5.8 2.5h5.4c.83 0 1.5.67 1.5 1.5v3.2" stroke="#fb923c" stroke-width="1.3" stroke-linecap="round"/><path d="M10.6 9.6l3.8 3.8M14.4 9.6l-3.8 3.8" stroke="#f87171" stroke-width="1.6" stroke-linecap="round"/></svg>';
+const CLOSE_ALL_TABS_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none"><rect x="1.8" y="4.2" width="8.4" height="8" rx="1.4" stroke="#f87171" stroke-width="1.3"/><path d="M5 2.4h6.8c.83 0 1.5.67 1.5 1.5v6.4" stroke="#ef4444" stroke-width="1.3" stroke-linecap="round"/><path d="M4.3 6.5l3.4 3.4M7.7 6.5l-3.4 3.4" stroke="#fca5a5" stroke-width="1.5" stroke-linecap="round"/></svg>';
 
 let draggedTabId = null;
 
@@ -459,6 +460,15 @@ function renderTabs() {
             onClick: () => {
               for (const other of [...state.tabs]) {
                 closeTab(other.id);
+              }
+            }
+          },
+          {
+            icon: CLOSE_ALL_TABS_ICON,
+            label: 'Close all tabs',
+            onClick: () => {
+              for (const t of [...state.tabs]) {
+                closeTab(t.id);
               }
             }
           },
@@ -593,6 +603,15 @@ function renderTabs() {
               if (other.id !== tab.id) closeTab(other.id);
             }
             activateTab(tab.id);
+          }
+        },
+        {
+          icon: CLOSE_ALL_TABS_ICON,
+          label: 'Close all tabs',
+          onClick: () => {
+            for (const t of [...state.tabs]) {
+              closeTab(t.id);
+            }
           }
         },
         {
