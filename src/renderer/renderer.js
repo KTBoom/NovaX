@@ -5511,6 +5511,7 @@ function setupEvents() {
       ? (els.fieldShell.value || 'Local Shell')
       : (userVal ? `${hostVal || 'Server'} (${userVal})` : (hostVal || 'Server'));
 
+    const authIsKey = wizType !== 'local' && document.querySelector('#auth-mode-pill .auth-mode-btn.active')?.dataset.authMode === 'key';
     const session = {
       id: els.fieldId.value || `sess-${Date.now()}`,
       type: wizType,
@@ -5521,8 +5522,8 @@ function setupEvents() {
       port: Number(els.fieldPort.value) || 22,
       username: userVal,
       credentialId: els.fieldCredential?.value || '',
-      password: els.fieldPassword.value,
-      privateKeyPath: els.fieldKeypath.value.trim(),
+      password: authIsKey ? '' : els.fieldPassword.value,
+      privateKeyPath: authIsKey ? els.fieldKeypath.value.trim() : '',
       browserType: els.fieldBrowserType?.value || 'sftp',
       startupCmd: els.fieldStartupCmd.value.trim(),
       jumpHosts: state.editingJumpHosts.filter((h) => h.host && h.host.trim()),
