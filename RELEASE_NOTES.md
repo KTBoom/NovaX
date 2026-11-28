@@ -18,9 +18,9 @@
 ### 2. เพิ่มความเร็วในการทำงาน (Workspace & Productivity)
 - **Split Terminal 4 โหมด:** แสดงผลได้ทั้งแบบ 1 หน้าจอ, แบ่งครึ่งแนวตั้ง (2-Vertical), แบ่งครึ่งแนวนอน (2-Horizontal) และตาราง 4 หน้าจอ (2x2 Quad Grid)
 - **MultiExec Mode:** พิมพ์คำสั่งครั้งเดียวส่งพร้อมกันไปยังทุกเทอร์มินัลที่เปิดอยู่
-- **Session Manager & Quick Connect:** จัดกลุ่มเซิร์ฟเวอร์เป็นโฟลเดอร์ซ้อนได้ (Nested Folders), ค้นหาและเชื่อมต่อด่วนจากแถบ Quick Connect, กำหนด **Session Presets**, ปรับแต่งไอคอนโฟลเดอร์/เซิร์ฟเวอร์ (รองรับอัปโหลดรูปไอคอนเอง) และรองรับ Import/Export ไฟล์ `.mxtsessions` และ `.json`
+- **Session Manager & Quick Connect:** จัดกลุ่มเซิร์ฟเวอร์เป็นโฟลเดอร์ซ้อนได้ (Nested Folders), ค้นหาและเชื่อมต่อด่วนจากแถบ Quick Connect, กำหนด **Session Presets**, ปรับแต่งไอคอนโฟลเดอร์/เซิร์ฟเวอร์ (รองรับอัปโหลดรูปไอคอนเอง) และรองรับ Import/Export ไฟล์ `.json`
 - **Remote Monitoring Bar:** แสดงสถานะ CPU, RAM, Network และ Disk ของเซิร์ฟเวอร์แบบเรียลไทม์ด้านล่างหน้าจอ SSH
-- **ปรับแต่งสีและบันทึก Log:** รองรับธีมสีเทอร์มินัล 19 สี (Import/Export `.mxtcolors`, `.ini`, `.json`, `.xres`), Syntax Highlighting (Standard, Shell, Cisco, Perl, SQL), ค้นหาในเทอร์มินัล (`Ctrl+F`), Copy-on-Select, คลิกขวาเพื่อวางพร้อมแจ้งเตือน Multi-line Paste และบันทึก Terminal Output Log อัตโนมัติ
+- **ปรับแต่งสีและบันทึก Log:** รองรับธีมสีเทอร์มินัล 19 สี (Import/Export `.json`, `.ini`, `.xres`), Syntax Highlighting (Standard, Shell, Cisco, Perl, SQL), ค้นหาในเทอร์มินัล (`Ctrl+F`), Copy-on-Select, คลิกขวาเพื่อวางพร้อมแจ้งเตือน Multi-line Paste และบันทึก Terminal Output Log อัตโนมัติ
 
 ### 3. ระบบ Portable แท้และความปลอดภัย (Portable & Security)
 - **ไฟล์ `.exe` เดี่ยวไม่ต้องติดตั้ง:** รันได้ทันทีบน Windows 64-bit โดยไม่ต้องลง Node.js หรือ Runtime เพิ่ม และย้าย Cache ชั่วคราวของระบบไปไว้ใน `%TEMP%\NovaX_Runtime` จึงไม่สร้างโฟลเดอร์ Cache รกเครื่อง

@@ -116,6 +116,10 @@
         <div id="tab-list" class="tab-list"></div>
         <button id="btn-tab-add" class="tab-add" title="Start new local terminal tab (Ctrl+T)">+</button>
         <div class="tabbar-spacer"></div>
+        <button id="btn-cmd-palette" class="tabbar-find-btn tabbar-cp-btn" title="Quick Command Palette (Ctrl+K)">
+          <span>&#9889;</span>
+          <span class="tabbar-find-label">Ctrl+K</span>
+        </button>
         <button id="btn-find" class="tabbar-find-btn" title="Find in terminal (Ctrl+F)">
           <svg class="tabbar-find-ico" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
             <circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/>
@@ -326,7 +330,7 @@
           </div>
         </div>
 
-        <!-- Authentic MobaXterm Multi-Execution Banner & Dynamic Grid -->
+        <!-- Multi-Execution Banner & Dynamic Grid -->
         <div id="multiexec-banner" class="multiexec-banner hidden">
           <div class="multiexec-banner-left">
             <span class="multiexec-banner-ico" aria-hidden="true">
@@ -370,13 +374,13 @@
         <div id="remote-monitor-bar" class="remote-monitor-bar">
           <div id="mon-scroll-track" class="mon-scroll-track">
             <!-- 1. Host & Distro -->
-            <div id="mon-cell-host" class="mon-cell" data-moba-hint="">
+            <div id="mon-cell-host" class="mon-cell" data-novax-hint="">
               <span id="mon-distro-ico" class="mon-distro-ico"></span>
               <span id="mon-source" class="mon-text">Loading...</span>
             </div>
 
             <!-- 2. CPU % + Black-box Scrolling Green Sparkline -->
-            <div id="mon-cell-cpu" class="mon-cell mon-cell-cpu" data-moba-hint="">
+            <div id="mon-cell-cpu" class="mon-cell mon-cell-cpu" data-novax-hint="">
               <div class="mon-cpu-left">
                 <svg class="mon-ico" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
                   <path d="M5 1v2M8 1v2M11 1v2M5 13v2M8 13v2M11 13v2M1 5h2M1 8h2M1 11h2M13 5h2M13 8h2M13 11h2" stroke="#eab308" stroke-width="1.3" stroke-linecap="round"/>
@@ -391,7 +395,7 @@
             </div>
 
             <!-- 3. RAM (Used GB / Total GB + Monospace MB Breakdown Tooltip) -->
-            <div id="mon-cell-ram" class="mon-cell mon-cell-bar" data-moba-hint="">
+            <div id="mon-cell-ram" class="mon-cell mon-cell-bar" data-novax-hint="">
               <div id="mon-ram-bar" class="mon-bg-fill ram" style="width:0%"></div>
               <svg class="mon-ico" viewBox="0 0 16 16" width="16" height="15" aria-hidden="true">
                 <rect x="1" y="4" width="14" height="7.5" rx="1" fill="#16a34a" stroke="#4ade80" stroke-width="0.8"/>
@@ -404,7 +408,7 @@
             </div>
 
             <!-- 4. Network Upload -->
-            <div id="mon-cell-net-up" class="mon-cell" data-moba-hint="">
+            <div id="mon-cell-net-up" class="mon-cell" data-novax-hint="">
               <svg class="mon-ico" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <rect x="1.5" y="1.5" width="13" height="13" rx="2" fill="#0f2922" stroke="#10b981" stroke-width="1"/>
                 <path d="M8 11.5V4.5M5 7.2L8 4.2l3 3" fill="none" stroke="#34d399" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
@@ -413,7 +417,7 @@
             </div>
 
             <!-- 5. Network Download -->
-            <div id="mon-cell-net-down" class="mon-cell" data-moba-hint="">
+            <div id="mon-cell-net-down" class="mon-cell" data-novax-hint="">
               <svg class="mon-ico" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <rect x="1.5" y="1.5" width="13" height="13" rx="2" fill="#112236" stroke="#3b82f6" stroke-width="1"/>
                 <path d="M8 4.5v7M5 8.8l3 3 3-3" fill="none" stroke="#60a5fa" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
@@ -422,7 +426,7 @@
             </div>
 
             <!-- 6. Uptime -->
-            <div id="mon-cell-uptime" class="mon-cell" data-moba-hint="">
+            <div id="mon-cell-uptime" class="mon-cell" data-novax-hint="">
               <svg class="mon-ico" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
                 <rect x="1.5" y="2" width="13" height="9.5" rx="1.2" fill="#1e293b" stroke="#94a3b8" stroke-width="1"/>
                 <path d="M5.5 14h5M8 11.5V14" stroke="#94a3b8" stroke-width="1.2" stroke-linecap="round"/>
@@ -433,7 +437,7 @@
             </div>
 
             <!-- 7. Connected Users -->
-            <div id="mon-cell-users" class="mon-cell" data-moba-hint="">
+            <div id="mon-cell-users" class="mon-cell" data-novax-hint="">
               <svg class="mon-ico" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
                 <rect x="1.5" y="1.5" width="13" height="13" rx="1.5" fill="#27272a" stroke="#71717a" stroke-width="1"/>
                 <circle cx="8" cy="6.2" r="2.5" fill="#f59e0b"/>
@@ -443,11 +447,11 @@
             </div>
 
             <!-- 8. Optional Processes & File Descriptors (toggle via right-click) -->
-            <div id="mon-cell-procs" class="mon-cell hidden" data-moba-hint="">
+            <div id="mon-cell-procs" class="mon-cell hidden" data-novax-hint="">
               <span class="mon-opt-tag">PROC</span>
               <span id="mon-procs-val" class="mon-text">--</span>
             </div>
-            <div id="mon-cell-fd" class="mon-cell hidden" data-moba-hint="">
+            <div id="mon-cell-fd" class="mon-cell hidden" data-novax-hint="">
               <span class="mon-opt-tag">FD</span>
               <span id="mon-fd-val" class="mon-text">--</span>
             </div>
@@ -459,14 +463,14 @@
           <!-- Right Scroll & Close Controls -->
           <div class="mon-right-controls">
             <div id="mon-scroll-btns" class="mon-scroll-btns">
-              <button type="button" id="btn-mon-scroll-left" class="mon-nav-btn" data-moba-hint="Scroll remote monitoring bar left">
+              <button type="button" id="btn-mon-scroll-left" class="mon-nav-btn" data-novax-hint="Scroll remote monitoring bar left">
                 <svg viewBox="0 0 14 14" width="12" height="12"><path d="M11 7H3M6.2 3.8L3 7l3.2 3.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
-              <button type="button" id="btn-mon-scroll-right" class="mon-nav-btn" data-moba-hint="Scroll remote monitoring bar right">
+              <button type="button" id="btn-mon-scroll-right" class="mon-nav-btn" data-novax-hint="Scroll remote monitoring bar right">
                 <svg viewBox="0 0 14 14" width="12" height="12"><path d="M3 7h8M7.8 3.8L11 7l-3.2 3.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
             </div>
-            <button type="button" id="btn-mon-close" class="mon-close-btn" data-moba-hint="Close remote monitoring bar">
+            <button type="button" id="btn-mon-close" class="mon-close-btn" data-novax-hint="Close remote monitoring bar">
               <svg viewBox="0 0 16 16" width="14" height="14">
                 <circle cx="8" cy="8" r="6.5" fill="#dc2626"/>
                 <path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"/>
@@ -770,7 +774,7 @@
                       <option value="Monochrome">Monochrome</option>
                       <option value="Custom color theme">Custom color theme</option>
                     </select>
-                    <button type="button" id="btn-session-customize-colors" class="mini-btn" data-moba-hint="Customize terminal colors scheme<br>Choose each individual color for terminal text, background and cursor">Customize...</button>
+                    <button type="button" id="btn-session-customize-colors" class="mini-btn" data-novax-hint="Customize terminal colors scheme<br>Choose each individual color for terminal text, background and cursor">Customize...</button>
                   </div>
                 </div>
                 <div class="form-row small">
@@ -840,7 +844,7 @@
     </div>
   </div>
 
-  <!-- Built-in MobaTextEditor Modal -->
+  <!-- Built-in NovaX Text Editor Modal -->
   <div id="editor-modal" class="modal-backdrop hidden">
     <div class="modal editor-modal">
       <div class="modal-header">
@@ -891,7 +895,7 @@
     </div>
   </div>
 
-  <!-- MobaXterm Folder Properties Modal (Name + Folder Icon) -->
+  <!-- Folder Properties Modal (Name + Folder Icon) -->
   <div id="folder-modal" class="modal-backdrop hidden">
     <div class="modal icon-picker-modal" style="width:410px">
       <div class="modal-header icon-picker-header">
@@ -931,7 +935,7 @@
     </div>
   </div>
 
-  <!-- MobaXterm Jump Hosts Configuration Modal -->
+  <!-- Jump Hosts Configuration Modal -->
   <div id="jumphost-modal" class="modal-backdrop hidden">
     <div class="modal icon-picker-modal" style="width:660px">
       <div class="modal-header icon-picker-header">
@@ -1084,29 +1088,29 @@
         <div class="wiz-subpanel active" id="settings-panel-general">
           <div class="gen-dir-row">
             <span class="gen-dir-ico">&#127968;</span>
-            <label for="set-home-dir" style="min-width:170px" data-moba-hint="Choose a folder to use as your HOME directory.<br>This directory will persist upon restarts, so you can store your SSH keys in it.">Terminal home directory:</label>
+            <label for="set-home-dir" style="min-width:170px" data-novax-hint="Choose a folder to use as your HOME directory.<br>This directory will persist upon restarts, so you can store your SSH keys in it.">Terminal home directory:</label>
             <div class="inline-picker" style="flex:1">
-              <input id="set-home-dir" type="text" placeholder="Default user home directory" data-moba-hint="Choose a folder to use as your HOME directory.<br>This directory will persist upon restarts, so you can store your SSH keys in it." />
-              <button type="button" id="btn-set-browse-home" class="mini-btn" data-moba-hint="Browse Home folder" style="color:#facc15">&#128193;</button>
+              <input id="set-home-dir" type="text" placeholder="Default user home directory" data-novax-hint="Choose a folder to use as your HOME directory.<br>This directory will persist upon restarts, so you can store your SSH keys in it." />
+              <button type="button" id="btn-set-browse-home" class="mini-btn" data-novax-hint="Browse Home folder" style="color:#facc15">&#128193;</button>
             </div>
           </div>
 
           <div class="gen-dir-row" style="margin-top:8px">
             <span class="gen-dir-ico">&#128196;</span>
-            <label for="set-text-editor" style="min-width:170px" data-moba-hint="Define the text editor that will be used for text files edition.<br>By default, NovaX will use its embedded text editor &quot;NovaX Text Editor&quot;.">Default text editor program:</label>
+            <label for="set-text-editor" style="min-width:170px" data-novax-hint="Define the text editor that will be used for text files edition.<br>By default, NovaX will use its embedded text editor &quot;NovaX Text Editor&quot;.">Default text editor program:</label>
             <div class="inline-picker" style="flex:1">
-              <input id="set-text-editor" type="text" value="&lt;NovaX Text Editor&gt;" data-moba-hint="Define the text editor that will be used for text files edition.<br>By default, NovaX will use its embedded text editor &quot;NovaX Text Editor&quot;." />
-              <button type="button" id="btn-set-browse-editor" class="mini-btn" data-moba-hint="Select external text editor program (.exe)" style="color:#60a5fa">&#128196;</button>
+              <input id="set-text-editor" type="text" value="&lt;NovaX Text Editor&gt;" data-novax-hint="Define the text editor that will be used for text files edition.<br>By default, NovaX will use its embedded text editor &quot;NovaX Text Editor&quot;." />
+              <button type="button" id="btn-set-browse-editor" class="mini-btn" data-novax-hint="Select external text editor program (.exe)" style="color:#60a5fa">&#128196;</button>
             </div>
-            <button type="button" id="btn-set-reset-editor" class="mini-btn" data-moba-hint="Reset to embedded NovaX Text Editor" style="color:#f87171">&#10006;</button>
+            <button type="button" id="btn-set-reset-editor" class="mini-btn" data-novax-hint="Reset to embedded NovaX Text Editor" style="color:#f87171">&#10006;</button>
           </div>
 
           <div class="moba-gen-menu-box" style="margin-top:12px">
-            <button type="button" id="btn-set-open-creds" class="moba-gen-menu-item" data-moba-hint="Configure password management:<br>- Define whether to store passwords<br>- Define a master password<br>- Manage stored passwords">
+            <button type="button" id="btn-set-open-creds" class="moba-gen-menu-item" data-novax-hint="Configure password management:<br>- Define whether to store passwords<br>- Define a master password<br>- Manage stored passwords">
               <span class="moba-gen-ico" style="color:#f59e0b">&#128273;</span>
               <span>NovaX passwords management</span>
             </button>
-            <button type="button" id="btn-set-edit-presets" class="moba-gen-menu-item" data-moba-hint="Edit the default values for each new session">
+            <button type="button" id="btn-set-edit-presets" class="moba-gen-menu-item" data-novax-hint="Edit the default values for each new session">
               <span class="moba-gen-ico" style="color:#facc15">&#11088;</span>
               <span>Edit my sessions presets</span>
             </button>
@@ -1117,7 +1121,7 @@
           <fieldset class="wiz-fieldset term-cfg-fieldset">
             <legend>Default terminal look and feel</legend>
             <div class="term-look-btns">
-              <button type="button" id="btn-default-color-settings" class="moba-btn term-sub-btn" data-moba-hint="Customize terminal colors scheme<br>Choose each individual color for terminal text, background and cursor">
+              <button type="button" id="btn-default-color-settings" class="moba-btn term-sub-btn" data-novax-hint="Customize terminal colors scheme<br>Choose each individual color for terminal text, background and cursor">
                 <span class="term-color-wheel-ico" aria-hidden="true">
                   <svg viewBox="0 0 16 16" width="14" height="14">
                     <rect x="0.5" y="0.5" width="15" height="15" rx="2" fill="#18181b" stroke="#a1a1aa" stroke-width="1"/>
@@ -1133,8 +1137,8 @@
             </div>
 
             <div class="term-inline-row" style="margin-top:8px">
-              <label for="set-syntax-highlight" style="min-width:135px" data-moba-hint="Select syntax coloration rules applied to terminal output">Syntax highlighting:</label>
-              <select id="set-syntax-highlight" style="flex:1" data-moba-hint="Select syntax coloration rules applied to terminal output">
+              <label for="set-syntax-highlight" style="min-width:135px" data-novax-hint="Select syntax coloration rules applied to terminal output">Syntax highlighting:</label>
+              <select id="set-syntax-highlight" style="flex:1" data-novax-hint="Select syntax coloration rules applied to terminal output">
                 <option value="standard">Standard keywords (OK/warning/error/...)</option>
                 <option value="shell">Unix shell script</option>
                 <option value="cisco">Cisco (network configuration)</option>
@@ -1148,30 +1152,30 @@
           <fieldset class="wiz-fieldset term-cfg-fieldset">
             <legend>Terminal features</legend>
             <div class="term-inline-row" style="justify-content:space-between">
-              <label class="checkbox-inline" data-moba-hint="Use the right mouse button for pasting<br><br><u>Note</u>: when this option is checked, contextual menu is still available using <b>Ctrl+Right-click</b> or <b>Shift+Right-click</b>"><input id="set-paste-rightclick" type="checkbox" checked /> Paste using right-click</label>
-              <button type="button" id="btn-term-paste-warn" class="moba-btn term-sub-btn" data-moba-hint="Choose which warnings should be displayed before pasting to the terminal">
+              <label class="checkbox-inline" data-novax-hint="Use the right mouse button for pasting<br><br><u>Note</u>: when this option is checked, contextual menu is still available using <b>Ctrl+Right-click</b> or <b>Shift+Right-click</b>"><input id="set-paste-rightclick" type="checkbox" checked /> Paste using right-click</label>
+              <button type="button" id="btn-term-paste-warn" class="moba-btn term-sub-btn" data-novax-hint="Choose which warnings should be displayed before pasting to the terminal">
                 <span style="color:#f59e0b">&#9888;</span> Paste warning settings
               </button>
-              <label class="checkbox-inline" data-moba-hint="Show a confirmation dialog on terminal close request, when a session is still running inside it"><input id="set-close-prompt" type="checkbox" /> Close prompt</label>
+              <label class="checkbox-inline" data-novax-hint="Show a confirmation dialog on terminal close request, when a session is still running inside it"><input id="set-close-prompt" type="checkbox" /> Close prompt</label>
             </div>
 
             <div id="term-drawer-pastewarn" class="term-sub-drawer hidden">
-              <label class="checkbox-inline" data-moba-hint="Display a confirmation dialog before pasting multi-line text into the terminal"><input id="set-paste-warn-multiline" type="checkbox" checked /> Warn before pasting multiple lines into terminal</label>
+              <label class="checkbox-inline" data-novax-hint="Display a confirmation dialog before pasting multi-line text into the terminal"><input id="set-paste-warn-multiline" type="checkbox" checked /> Warn before pasting multiple lines into terminal</label>
             </div>
 
             <div class="term-inline-row" style="margin-top:8px">
-              <label class="checkbox-inline" style="white-space:nowrap" data-moba-hint="Check this option if you want to copy all terminal activity to a text file for further analysis"><input id="set-log-enabled" type="checkbox" checked /> Log terminal output to the following directory</label>
+              <label class="checkbox-inline" style="white-space:nowrap" data-novax-hint="Check this option if you want to copy all terminal activity to a text file for further analysis"><input id="set-log-enabled" type="checkbox" checked /> Log terminal output to the following directory</label>
               <div class="inline-picker" style="flex:1">
-                <input id="set-log-dir" type="text" placeholder="_MyDocuments_\NovaX_Logs" data-moba-hint="Choose the folder where terminal log files will be saved" />
-                <button type="button" id="btn-set-browse-log" class="mini-btn" data-moba-hint="Browse log directory" style="color:#facc15">&#128193;</button>
+                <input id="set-log-dir" type="text" placeholder="_MyDocuments_\NovaX_Logs" data-novax-hint="Choose the folder where terminal log files will be saved" />
+                <button type="button" id="btn-set-browse-log" class="mini-btn" data-novax-hint="Browse log directory" style="color:#facc15">&#128193;</button>
               </div>
             </div>
 
             <div class="term-inline-row" style="margin-top:8px">
-              <label for="set-log-filename" data-moba-hint="Select the log file name<br><br>You can use the following variables:<br>- <b>&amp;S</b>: session type (ssh, telnet, rsh, etc...)<br>- <b>&amp;H</b>: remote hostname<br>- <b>&amp;U</b>: remote user name<br>- <b>&amp;P</b>: remote port number<br>- <b>&amp;Y</b>: current year<br>- <b>&amp;M</b>: current month<br>- <b>&amp;D</b>: current day of the month<br>- <b>&amp;T</b>: current time, as six digits (HHMMSS)<br>- <b>&amp;C</b>: current local computer name<br>- <b>&amp;L</b>: current windows login name<br>- <b>&amp;N</b>: session name<br><br>Default filename is:<br>[<b>&amp;S</b> <b>&amp;U</b>@<b>&amp;H</b>] (<b>&amp;Y</b>-<b>&amp;M</b>-<b>&amp;D</b>_<b>&amp;T</b>) <b>&amp;N</b>">Log filename:</label>
+              <label for="set-log-filename" data-novax-hint="Select the log file name<br><br>You can use the following variables:<br>- <b>&amp;S</b>: session type (ssh, telnet, rsh, etc...)<br>- <b>&amp;H</b>: remote hostname<br>- <b>&amp;U</b>: remote user name<br>- <b>&amp;P</b>: remote port number<br>- <b>&amp;Y</b>: current year<br>- <b>&amp;M</b>: current month<br>- <b>&amp;D</b>: current day of the month<br>- <b>&amp;T</b>: current time, as six digits (HHMMSS)<br>- <b>&amp;C</b>: current local computer name<br>- <b>&amp;L</b>: current windows login name<br>- <b>&amp;N</b>: session name<br><br>Default filename is:<br>[<b>&amp;S</b> <b>&amp;U</b>@<b>&amp;H</b>] (<b>&amp;Y</b>-<b>&amp;M</b>-<b>&amp;D</b>_<b>&amp;T</b>) <b>&amp;N</b>">Log filename:</label>
               <div class="inline-picker log-filename-wrap" style="width:175px">
-                <input id="set-log-filename" type="text" value="&lt;default&gt;" autocomplete="off" data-moba-hint="Select the log file name<br><br>You can use the following variables:<br>- <b>&amp;S</b>: session type (ssh, telnet, rsh, etc...)<br>- <b>&amp;H</b>: remote hostname<br>- <b>&amp;U</b>: remote user name<br>- <b>&amp;P</b>: remote port number<br>- <b>&amp;Y</b>: current year<br>- <b>&amp;M</b>: current month<br>- <b>&amp;D</b>: current day of the month<br>- <b>&amp;T</b>: current time, as six digits (HHMMSS)<br>- <b>&amp;C</b>: current local computer name<br>- <b>&amp;L</b>: current windows login name<br>- <b>&amp;N</b>: session name<br><br>Default filename is:<br>[<b>&amp;S</b> <b>&amp;U</b>@<b>&amp;H</b>] (<b>&amp;Y</b>-<b>&amp;M</b>-<b>&amp;D</b>_<b>&amp;T</b>) <b>&amp;N</b>" />
-                <button type="button" id="btn-set-reset-logname" class="mini-btn" data-moba-hint="Reset to &lt;default&gt;" style="color:#4ade80">&#8635;</button>
+                <input id="set-log-filename" type="text" value="&lt;default&gt;" autocomplete="off" data-novax-hint="Select the log file name<br><br>You can use the following variables:<br>- <b>&amp;S</b>: session type (ssh, telnet, rsh, etc...)<br>- <b>&amp;H</b>: remote hostname<br>- <b>&amp;U</b>: remote user name<br>- <b>&amp;P</b>: remote port number<br>- <b>&amp;Y</b>: current year<br>- <b>&amp;M</b>: current month<br>- <b>&amp;D</b>: current day of the month<br>- <b>&amp;T</b>: current time, as six digits (HHMMSS)<br>- <b>&amp;C</b>: current local computer name<br>- <b>&amp;L</b>: current windows login name<br>- <b>&amp;N</b>: session name<br><br>Default filename is:<br>[<b>&amp;S</b> <b>&amp;U</b>@<b>&amp;H</b>] (<b>&amp;Y</b>-<b>&amp;M</b>-<b>&amp;D</b>_<b>&amp;T</b>) <b>&amp;N</b>" />
+                <button type="button" id="btn-set-reset-logname" class="mini-btn" data-novax-hint="Reset to &lt;default&gt;" style="color:#4ade80">&#8635;</button>
                 <div id="log-filename-tooltip" class="moba-logname-tooltip hidden">
                   <div class="moba-logname-title">Select the log file name</div>
                   <div class="moba-logname-sub">You can use the following variables:</div>
@@ -1194,9 +1198,9 @@
                   </div>
                 </div>
               </div>
-              <label for="set-log-type" style="margin-left:8px" data-moba-hint="Select the log format:<br>- Printable output: only log the text which is written onto the terminal<br>- All session output: log everything, text and control characters<br>- Printable output with timestamps: same as the first entry with additional timestamps">Log type:</label>
+              <label for="set-log-type" style="margin-left:8px" data-novax-hint="Select the log format:<br>- Printable output: only log the text which is written onto the terminal<br>- All session output: log everything, text and control characters<br>- Printable output with timestamps: same as the first entry with additional timestamps">Log type:</label>
               <div class="log-type-wrap" style="flex:1">
-                <select id="set-log-type" style="width:100%" data-moba-hint="Select the log format:<br>- Printable output: only log the text which is written onto the terminal<br>- All session output: log everything, text and control characters<br>- Printable output with timestamps: same as the first entry with additional timestamps">
+                <select id="set-log-type" style="width:100%" data-novax-hint="Select the log format:<br>- Printable output: only log the text which is written onto the terminal<br>- All session output: log everything, text and control characters<br>- Printable output with timestamps: same as the first entry with additional timestamps">
                   <option value="printable">Printable output</option>
                   <option value="all">All session output</option>
                   <option value="timestamps">Printable output with timestamps</option>
@@ -1208,8 +1212,8 @@
           <fieldset class="wiz-fieldset term-cfg-fieldset">
             <legend>Local shell settings</legend>
             <div class="term-inline-row" style="justify-content:center">
-              <label for="set-default-shell" data-moba-hint="Choose your default local shell:<br><br>- <b>Windows Powershell</b>: Windows PowerShell program<br>- <b>Command Prompt</b>: Windows Cmd program">Local terminal environment:</label>
-              <div class="shell-env-select-wrap" style="width:270px" data-moba-hint="Choose your default local shell:<br><br>- <b>Windows Powershell</b>: Windows PowerShell program<br>- <b>Command Prompt</b>: Windows Cmd program">
+              <label for="set-default-shell" data-novax-hint="Choose your default local shell:<br><br>- <b>Windows Powershell</b>: Windows PowerShell program<br>- <b>Command Prompt</b>: Windows Cmd program">Local terminal environment:</label>
+              <div class="shell-env-select-wrap" style="width:270px" data-novax-hint="Choose your default local shell:<br><br>- <b>Windows Powershell</b>: Windows PowerShell program<br>- <b>Command Prompt</b>: Windows Cmd program">
                 <span class="ps-env-badge">&gt;_</span>
                 <select id="set-default-shell">
                   <option value="powershell.exe">Windows Powershell</option>
@@ -1218,11 +1222,11 @@
               </div>
             </div>
             <div class="term-inline-row" style="justify-content:space-between;margin-top:8px">
-              <label class="checkbox-inline" data-moba-hint="Check this option if you want the backspace key to send <b>^H</b><br>Uncheck this if you want the backspace key to send <b>^?</b>"><input id="set-backspace-ctrlh" type="checkbox" /> Backspace sends ^H</label>
-              <label class="checkbox-inline" data-moba-hint="Append Windows PATH to the shell environment<br>This allows you to launch Windows commands like &quot;ipconfig&quot;"><input id="set-use-win-path" type="checkbox" checked /> Use Windows PATH</label>
+              <label class="checkbox-inline" data-novax-hint="Check this option if you want the backspace key to send <b>^H</b><br>Uncheck this if you want the backspace key to send <b>^?</b>"><input id="set-backspace-ctrlh" type="checkbox" /> Backspace sends ^H</label>
+              <label class="checkbox-inline" data-novax-hint="Append Windows PATH to the shell environment<br>This allows you to launch Windows commands like &quot;ipconfig&quot;"><input id="set-use-win-path" type="checkbox" checked /> Use Windows PATH</label>
               <div class="term-inline-row" style="gap:6px">
-                <label for="set-prompt-type" data-moba-hint="Define the local shell prompt type">Prompt type:</label>
-                <select id="set-prompt-type" style="width:145px" data-moba-hint="Define the local shell prompt type">
+                <label for="set-prompt-type" data-novax-hint="Define the local shell prompt type">Prompt type:</label>
+                <select id="set-prompt-type" style="width:145px" data-novax-hint="Define the local shell prompt type">
                   <option value="standard" selected>Standard</option>
                   <option value="nosep">No separation line</option>
                   <option value="modern">Modern</option>
@@ -1236,27 +1240,27 @@
           <fieldset class="wiz-fieldset" style="padding:10px 12px">
             <legend>SSH-browser settings</legend>
             <div class="ssh-settings-grid">
-              <label class="checkbox-inline" data-moba-hint="The SSH-browser is a graphical remote file browser which is displayed in the sidebar.<br>It allows you to browse your remote server content using the secure SSH connection."><input id="set-ssh-enable-browser" type="checkbox" /> Enable graphical SSH-browser</label>
-              <label class="checkbox-inline" data-moba-hint="When this option is checked, the left sidebar will switch to show the graphical SSH-browser as soon as a SSH connection is made"><input id="set-ssh-auto-switch-browser" type="checkbox" checked /> Automatically switch to SSH-browser tab after login</label>
-              <label class="checkbox-inline" data-moba-hint="Check this setting if you want to display the &quot;remote monitoring&quot; bar below each SSH session.<br>With this setting enabled, you can monitor resources usage (CPU/RAM/Network/disk/...) of your remote servers while connected using SSH.<br><b>Note</b>: this setting does not work with any Unix system"><input id="set-ssh-remote-monitoring" type="checkbox" checked /> Remote-monitoring</label>
-              <label class="checkbox-inline" data-moba-hint="Check this setting if you want to preserve files dates when transferring them through graphical SSH-browser"><input id="set-ssh-preserve-dates" type="checkbox" checked /> Preserve files dates during SSH-browser transfers</label>
-              <label class="checkbox-inline" data-moba-hint="Automatically make the graphical SSH-browser follow the current terminal working directory by default"><input id="set-follow-folder" type="checkbox" checked /> Follow terminal folder by default</label>
+              <label class="checkbox-inline" data-novax-hint="The SSH-browser is a graphical remote file browser which is displayed in the sidebar.<br>It allows you to browse your remote server content using the secure SSH connection."><input id="set-ssh-enable-browser" type="checkbox" /> Enable graphical SSH-browser</label>
+              <label class="checkbox-inline" data-novax-hint="When this option is checked, the left sidebar will switch to show the graphical SSH-browser as soon as a SSH connection is made"><input id="set-ssh-auto-switch-browser" type="checkbox" checked /> Automatically switch to SSH-browser tab after login</label>
+              <label class="checkbox-inline" data-novax-hint="Check this setting if you want to display the &quot;remote monitoring&quot; bar below each SSH session.<br>With this setting enabled, you can monitor resources usage (CPU/RAM/Network/disk/...) of your remote servers while connected using SSH.<br><b>Note</b>: this setting does not work with any Unix system"><input id="set-ssh-remote-monitoring" type="checkbox" checked /> Remote-monitoring</label>
+              <label class="checkbox-inline" data-novax-hint="Check this setting if you want to preserve files dates when transferring them through graphical SSH-browser"><input id="set-ssh-preserve-dates" type="checkbox" checked /> Preserve files dates during SSH-browser transfers</label>
+              <label class="checkbox-inline" data-novax-hint="Automatically make the graphical SSH-browser follow the current terminal working directory by default"><input id="set-follow-folder" type="checkbox" checked /> Follow terminal folder by default</label>
             </div>
           </fieldset>
 
           <fieldset class="wiz-fieldset" style="padding:10px 12px">
             <legend>SSH settings</legend>
             <div class="basic-ssh-field" style="margin-bottom:8px;max-width:420px">
-              <label for="set-ssh-default-login" data-moba-hint="Specify a default login username for SSH sessions when none is provided">Default login:</label>
+              <label for="set-ssh-default-login" data-novax-hint="Specify a default login username for SSH sessions when none is provided">Default login:</label>
               <div class="inline-picker" style="flex:1">
-                <input id="set-ssh-default-login" type="text" placeholder="&lt;Ask at login&gt;" data-moba-hint="Specify a default login username for SSH sessions when none is provided" />
-                <button type="button" id="btn-set-win-login" class="mini-btn" data-moba-hint="Use current Windows login username">&#8635;</button>
+                <input id="set-ssh-default-login" type="text" placeholder="&lt;Ask at login&gt;" data-novax-hint="Specify a default login username for SSH sessions when none is provided" />
+                <button type="button" id="btn-set-win-login" class="mini-btn" data-novax-hint="Use current Windows login username">&#8635;</button>
               </div>
             </div>
             <div class="wiz-checks-row">
-              <label class="checkbox-inline" data-moba-hint="Enable SSH zlib data compression by default for SSH sessions"><input id="set-ssh-compression" type="checkbox" /> Compression</label>
-              <label class="checkbox-inline" data-moba-hint="Send keepalive messages every 60 seconds in a way that does not disrupt the actual terminal session.<br>This can prevent sessions disconnections when they have been idle for a while.<br><br><u>Note 1</u>: this setting will not work in all situations: some firewalls, proxies or SSH servers can ignore keepalives. Checking this setting can actually make things worse.<br><br><u>Note 2</u>: the shell itself can have an idle session detection: edit your shell <b>&quot;TMOUT&quot;</b> environment variable if you need to tweak this setting."><input id="set-ssh-keepalive" type="checkbox" checked /> SSH keepalive</label>
-              <label class="checkbox-inline" data-moba-hint="This setting allows you to display a banner message with some useful information on the activated features of your SSH session"><input id="set-ssh-banner" type="checkbox" checked /> Display SSH banner</label>
+              <label class="checkbox-inline" data-novax-hint="Enable SSH zlib data compression by default for SSH sessions"><input id="set-ssh-compression" type="checkbox" /> Compression</label>
+              <label class="checkbox-inline" data-novax-hint="Send keepalive messages every 60 seconds in a way that does not disrupt the actual terminal session.<br>This can prevent sessions disconnections when they have been idle for a while.<br><br><u>Note 1</u>: this setting will not work in all situations: some firewalls, proxies or SSH servers can ignore keepalives. Checking this setting can actually make things worse.<br><br><u>Note 2</u>: the shell itself can have an idle session detection: edit your shell <b>&quot;TMOUT&quot;</b> environment variable if you need to tweak this setting."><input id="set-ssh-keepalive" type="checkbox" checked /> SSH keepalive</label>
+              <label class="checkbox-inline" data-novax-hint="This setting allows you to display a banner message with some useful information on the activated features of your SSH session"><input id="set-ssh-banner" type="checkbox" checked /> Display SSH banner</label>
             </div>
           </fieldset>
         </div>
@@ -1264,8 +1268,8 @@
         <div class="wiz-subpanel" id="settings-panel-security">
           <div id="set-master-status" class="sftp-status">Master Password: Not configured (credentials stored encrypted).</div>
           <div style="display:flex;gap:8px;margin-top:4px">
-            <button type="button" id="btn-set-master-pw" class="moba-btn primary" data-moba-hint="Encrypt saved passwords and credentials using a Master Password">&#128274; Configure Master Password</button>
-            <button type="button" id="btn-set-open-creds-sec" class="moba-btn" data-moba-hint="Configure password management:<br>- Define whether to store passwords<br>- Define a master password<br>- Manage stored passwords">&#128273; Open Passwords &amp; Credentials</button>
+            <button type="button" id="btn-set-master-pw" class="moba-btn primary" data-novax-hint="Encrypt saved passwords and credentials using a Master Password">&#128274; Configure Master Password</button>
+            <button type="button" id="btn-set-open-creds-sec" class="moba-btn" data-novax-hint="Configure password management:<br>- Define whether to store passwords<br>- Define a master password<br>- Manage stored passwords">&#128273; Open Passwords &amp; Credentials</button>
           </div>
 
           <fieldset class="wiz-fieldset known-hosts-box">
@@ -1298,7 +1302,7 @@
     </div>
   </div>
 
-  <!-- MobaXterm Session Presets Picker Modal -->
+  <!-- Session Presets Picker Modal -->
   <div id="presets-modal" class="modal-backdrop hidden">
     <div class="modal icon-picker-modal" style="width:440px">
       <div class="modal-header icon-picker-header">
@@ -1393,10 +1397,10 @@
         </div>
         <div class="tc-v2-head-tools">
           <select id="tc-scheme-select" class="hidden"></select>
-          <button type="button" id="btn-tc-rename-theme" class="tc-v2-tool-btn" data-moba-hint="Rename or save the current color theme" disabled>Rename</button>
-          <button type="button" id="btn-tc-del-theme" class="tc-v2-tool-btn" data-moba-hint="Remove the current custom color theme" disabled>Delete</button>
-          <button type="button" id="btn-tc-import-theme" class="tc-v2-tool-btn" data-moba-hint="Import a color theme (.mxtcolors / .ini / .json)">&#128194; Import</button>
-          <button type="button" id="btn-tc-export-theme" class="tc-v2-tool-btn" data-moba-hint="Export the current color theme to .mxtcolors">&#128190; Export</button>
+          <button type="button" id="btn-tc-rename-theme" class="tc-v2-tool-btn" data-novax-hint="Rename or save the current color theme" disabled>Rename</button>
+          <button type="button" id="btn-tc-del-theme" class="tc-v2-tool-btn" data-novax-hint="Remove the current custom color theme" disabled>Delete</button>
+          <button type="button" id="btn-tc-import-theme" class="tc-v2-tool-btn" data-novax-hint="Import a color theme (.json / .ini / .xres)">&#128194; Import</button>
+          <button type="button" id="btn-tc-export-theme" class="tc-v2-tool-btn" data-novax-hint="Export the current color theme to .json">&#128190; Export</button>
           <button type="button" id="btn-tc-close" class="mini-btn">x</button>
         </div>
       </div>
@@ -1415,22 +1419,22 @@
 
           <div class="tc-v2-card">
             <div class="tc-v2-basic-row">
-              <label class="tc-color-trigger" data-moba-hint="Choose the terminal background color">
+              <label class="tc-color-trigger" data-novax-hint="Choose the terminal background color">
                 <input type="color" id="tc-col-bg" class="tc-native-color" />
                 <span id="tc-swatch-bg" class="tc-swatch"></span>
                 <span>Background</span>
               </label>
-              <label class="tc-color-trigger" data-moba-hint="Choose the terminal text color">
+              <label class="tc-color-trigger" data-novax-hint="Choose the terminal text color">
                 <input type="color" id="tc-col-fg" class="tc-native-color" />
                 <span id="tc-swatch-fg" class="tc-swatch"></span>
                 <span>Foreground</span>
               </label>
-              <label class="tc-color-trigger" data-moba-hint="Choose the terminal cursor color">
+              <label class="tc-color-trigger" data-novax-hint="Choose the terminal cursor color">
                 <input type="color" id="tc-col-cursor" class="tc-native-color" />
                 <span id="tc-swatch-cursor" class="tc-swatch"></span>
                 <span>Cursor</span>
               </label>
-              <div class="tc-cursor-type-wrap" data-moba-hint="Choose the terminal cursor shape">
+              <div class="tc-cursor-type-wrap" data-novax-hint="Choose the terminal cursor shape">
                 <label for="tc-cursor-type">Shape:</label>
                 <select id="tc-cursor-type" class="tc-cursor-select">
                   <option value="block">Block</option>
@@ -1447,7 +1451,7 @@
           <div class="tc-v2-card">
             <div class="tc-v2-ansi-head">
               <span>ANSI 16 COLORS (Normal &amp; Bright)</span>
-              <label class="checkbox-inline tc-bold-label" data-moba-hint="Check this setting if you want to show bold text as brighter in the terminal.<br>If you want to display bold text using bold font, uncheck this setting.">
+              <label class="checkbox-inline tc-bold-label" data-novax-hint="Check this setting if you want to show bold text as brighter in the terminal.<br>If you want to display bold text using bold font, uncheck this setting.">
                 <input type="checkbox" id="tc-bold-bright" checked />
                 <span>Show bold font as brighter color</span>
               </label>
@@ -1753,6 +1757,25 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Quick Command Palette (Ctrl+K) -->
+  <div id="cmd-palette-modal" class="modal-backdrop cmd-palette-backdrop hidden">
+    <div class="cmd-palette-dialog" role="dialog" aria-label="Quick Command Palette">
+      <div class="cmd-palette-search">
+        <svg class="cp-search-ico" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.8" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M10.7 10.7L14.2 14.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+        <input id="cmd-palette-input" type="text" placeholder="Search sessions, macros, tunnels, tabs, or actions..." autocomplete="off" spellcheck="false" />
+        <kbd class="cp-kbd">ESC</kbd>
+      </div>
+      <div id="cmd-palette-list" class="cmd-palette-list"></div>
+      <div class="cmd-palette-footer">
+        <span><kbd class="cp-kbd">&uarr;&darr;</kbd> Navigate &nbsp;&bull;&nbsp; <kbd class="cp-kbd">Enter</kbd> Run &nbsp;&bull;&nbsp; <kbd class="cp-kbd">Esc</kbd> Close</span>
+        <span class="cp-prefix-hints">Filter: <code>@</code> Sessions &middot; <code>!</code> Macros &middot; <code>#</code> Tunnels &middot; <code>&gt;</code> Actions</span>
+      </div>
     </div>
   </div>
 

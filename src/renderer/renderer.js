@@ -1280,7 +1280,7 @@ function createTerminalTab(session, skipActivate = false) {
     return true;
   });
 
-  // Copy on Select (authentic MobaXterm terminal selection copy)
+  // Copy on Select (terminal selection copy)
   term.onSelectionChange(() => {
     const sel = term.getSelection();
     if (sel) {
@@ -1557,7 +1557,7 @@ function switchSidebarPanel(panelName) {
   if (panelName === 'sftp') refreshSftpPanel();
 }
 
-// Item 4: Export & Import Sessions (.mxtsessions / .json)
+// Export & Import Sessions (.json)
 async function handleExportSessions() {
   const res = await window.mobaApi.sessions.exportFile();
   if (res?.ok) {
@@ -1786,7 +1786,7 @@ function renderSessions() {
     itemEl.className = `session-item ${isSelected ? 'selected' : ''}`;
     itemEl.draggable = true;
     if (s.comments && s.comments.trim()) {
-      itemEl.dataset.mobaHint = `<b>${escapeHtml(s.name)}</b><br>${escapeHtml(s.comments.trim()).replace(/\r?\n/g, '<br>')}`;
+      itemEl.dataset.novaxHint = `<b>${escapeHtml(s.name)}</b><br>${escapeHtml(s.comments.trim()).replace(/\r?\n/g, '<br>')}`;
     }
     const badgeHtml = renderSessionIconHtml(s);
     itemEl.innerHTML = `
@@ -2776,7 +2776,7 @@ function ensureAnsiSwatchesRendered() {
   for (const key of ansiKeys) {
     const label = document.createElement('label');
     label.className = 'tc-ansi-item';
-    label.dataset.mobaHint = key;
+    label.dataset.novaxHint = key;
 
     const inp = document.createElement('input');
     inp.type = 'color';
@@ -4090,7 +4090,7 @@ function drawCpuSparkline() {
   const hist = getActiveCpuHistory();
   if (!hist.length) return;
 
-  // Fill subtle area under green curve (authentic MobaXterm ImRICPU graph)
+  // Fill subtle area under green curve (CPU sparkline)
   ctx.beginPath();
   hist.forEach((val, idx) => {
     const x = (idx / Math.max(1, hist.length - 1)) * (w - 1);
@@ -4131,11 +4131,11 @@ async function pollRemoteMonitor() {
       els.monDistroIco.innerHTML = `<span class="mon-distro-box">${svg}</span>`;
     }
     if (els.monSource) els.monSource.textContent = stats.hostname || 'Host';
-    if (els.monCellHost) els.monCellHost.dataset.mobaHint = stats.hostTooltip || '';
+    if (els.monCellHost) els.monCellHost.dataset.novaxHint = stats.hostTooltip || '';
 
     const cpuPct = Math.min(100, Math.max(0, Number(stats.cpuPct) || 0));
     if (els.monCpuVal) els.monCpuVal.textContent = `${cpuPct}%`;
-    if (els.monCellCpu) els.monCellCpu.dataset.mobaHint = stats.cpuTooltip || '';
+    if (els.monCellCpu) els.monCellCpu.dataset.novaxHint = stats.cpuTooltip || '';
 
     const hist = getActiveCpuHistory();
     hist.push(cpuPct);
@@ -4144,29 +4144,29 @@ async function pollRemoteMonitor() {
 
     if (els.monRamBar) els.monRamBar.style.width = `${stats.ramPct || 0}%`;
     if (els.monRamDetail) els.monRamDetail.textContent = stats.ramLabel || '-- GB / -- GB';
-    if (els.monCellRam) els.monCellRam.dataset.mobaHint = stats.ramTooltip || '';
+    if (els.monCellRam) els.monCellRam.dataset.novaxHint = stats.ramTooltip || '';
 
     if (els.monNetUpVal) els.monNetUpVal.textContent = stats.netUpLabel || '0.00 Mb/s';
-    if (els.monCellNetUp) els.monCellNetUp.dataset.mobaHint = stats.netTooltip || '';
+    if (els.monCellNetUp) els.monCellNetUp.dataset.novaxHint = stats.netTooltip || '';
     if (els.monNetDownVal) els.monNetDownVal.textContent = stats.netDownLabel || '0.00 Mb/s';
-    if (els.monCellNetDown) els.monCellNetDown.dataset.mobaHint = stats.netTooltip || '';
+    if (els.monCellNetDown) els.monCellNetDown.dataset.novaxHint = stats.netTooltip || '';
 
     if (els.monUptimeVal) els.monUptimeVal.textContent = stats.uptimeLabel || '--';
-    if (els.monCellUptime) els.monCellUptime.dataset.mobaHint = stats.uptimeTooltip || '';
+    if (els.monCellUptime) els.monCellUptime.dataset.novaxHint = stats.uptimeTooltip || '';
 
     if (els.monUsersVal) els.monUsersVal.textContent = stats.usersLabel || '--';
-    if (els.monCellUsers) els.monCellUsers.dataset.mobaHint = stats.usersTooltip || '';
+    if (els.monCellUsers) els.monCellUsers.dataset.novaxHint = stats.usersTooltip || '';
 
     const showProcs = Boolean(state.monShowProcs && stats.procLabel);
     const showFd = Boolean(state.monShowFd && stats.fdLabel);
     if (els.monCellProcs) {
       els.monCellProcs.classList.toggle('hidden', !showProcs);
-      els.monCellProcs.dataset.mobaHint = stats.procTooltip || '';
+      els.monCellProcs.dataset.novaxHint = stats.procTooltip || '';
       if (els.monProcsVal) els.monProcsVal.textContent = stats.procLabel || '';
     }
     if (els.monCellFd) {
       els.monCellFd.classList.toggle('hidden', !showFd);
-      els.monCellFd.dataset.mobaHint = stats.fdTooltip || '';
+      els.monCellFd.dataset.novaxHint = stats.fdTooltip || '';
       if (els.monFdVal) els.monFdVal.textContent = stats.fdLabel || '';
     }
 
@@ -4176,7 +4176,7 @@ async function pollRemoteMonitor() {
       disks.forEach((d, idx) => {
         const cell = document.createElement('div');
         cell.className = 'mon-cell mon-cell-bar';
-        cell.dataset.mobaHint = stats.disksTooltip || '';
+        cell.dataset.novaxHint = stats.disksTooltip || '';
         const fillCls = d.pct >= 90 ? 'disk-crit' : d.pct >= 75 ? 'disk-warn' : 'disk-ok';
         const labelSpan = document.createElement('span');
         labelSpan.className = 'mon-text';
@@ -4236,12 +4236,12 @@ function setupEvents() {
       { sep: true },
       {
         icon: '<span style="color:#facc15">&#128194;</span>',
-        label: 'Import sessions (.mxtsessions)...',
+        label: 'Import sessions (.json)...',
         onClick: handleImportSessions
       },
       {
         icon: '<span style="color:#f87171">&#128190;</span>',
-        label: 'Export all sessions (.mxtsessions)...',
+        label: 'Export all sessions (.json)...',
         onClick: handleExportSessions
       },
       { sep: true },
@@ -4488,7 +4488,7 @@ function setupEvents() {
     }
   });
 
-  // Global MobaXterm HTML Hint Tooltip ([data-moba-hint])
+  // Global NovaX HTML Hint Tooltip ([data-novax-hint])
   const hintPopup = document.getElementById('moba-hint-popup');
   let activeHintEl = null;
   const positionHintPopup = (clientX, clientY) => {
@@ -4508,8 +4508,8 @@ function setupEvents() {
   };
   document.addEventListener('mouseover', (e) => {
     if (!hintPopup) return;
-    const target = e.target.closest?.('[data-moba-hint]');
-    if (!target || !target.dataset.mobaHint) {
+    const target = e.target.closest?.('[data-novax-hint]');
+    if (!target || !target.dataset.novaxHint) {
       activeHintEl = null;
       hintPopup.classList.add('hidden');
       return;
@@ -4521,7 +4521,7 @@ function setupEvents() {
     }
     if (target !== activeHintEl) {
       activeHintEl = target;
-      hintPopup.innerHTML = target.dataset.mobaHint || '';
+      hintPopup.innerHTML = target.dataset.novaxHint || '';
       hintPopup.classList.remove('hidden');
       positionHintPopup(e.clientX, e.clientY);
     }
@@ -4533,7 +4533,7 @@ function setupEvents() {
   });
   document.addEventListener('mouseout', (e) => {
     if (!activeHintEl || !hintPopup) return;
-    const nextTarget = e.relatedTarget?.closest?.('[data-moba-hint]');
+    const nextTarget = e.relatedTarget?.closest?.('[data-novax-hint]');
     if (!nextTarget) {
       activeHintEl = null;
       hintPopup.classList.add('hidden');
@@ -5083,6 +5083,38 @@ function setupEvents() {
     showMultiExecContextMenu(e.clientX, e.clientY);
   });
 
+  document.getElementById('btn-cmd-palette')?.addEventListener('click', () => openCommandPalette());
+  const cpModal = document.getElementById('cmd-palette-modal');
+  const cpInput = document.getElementById('cmd-palette-input');
+  cpModal?.addEventListener('click', (e) => {
+    if (e.target === cpModal) closeCommandPalette();
+  });
+  cpInput?.addEventListener('input', () => {
+    cmdPaletteSelectedIdx = 0;
+    renderCommandPalette();
+  });
+  cpInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (cmdPaletteFiltered.length > 0) {
+        cmdPaletteSelectedIdx = (cmdPaletteSelectedIdx + 1) % cmdPaletteFiltered.length;
+        renderCommandPalette();
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (cmdPaletteFiltered.length > 0) {
+        cmdPaletteSelectedIdx = (cmdPaletteSelectedIdx - 1 + cmdPaletteFiltered.length) % cmdPaletteFiltered.length;
+        renderCommandPalette();
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      executeCommandPaletteItem(cmdPaletteFiltered[cmdPaletteSelectedIdx]);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeCommandPalette();
+    }
+  });
+
   const btnFind = document.getElementById('btn-find');
   const setFindBarVisible = (show) => {
     els.findBar.classList.toggle('hidden', !show);
@@ -5486,6 +5518,10 @@ function setupEvents() {
       if (!hasOpenModal && state.activeTabId) {
         closeTab(state.activeTabId);
       }
+    } else if (!e.shiftKey && key === 'k') {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleCommandPalette();
     } else if (!e.shiftKey && key === 's' && !els.editorModal.classList.contains('hidden')) {
       e.preventDefault();
       saveEditorFile();
@@ -6178,6 +6214,240 @@ async function saveSnippetFromModal() {
   state.snippets = await window.mobaApi.snippets.save(payload);
   closeSnippetModal();
   renderSnippetsList();
+}
+
+let cmdPaletteFiltered = [];
+let cmdPaletteSelectedIdx = 0;
+
+function buildCommandPaletteItems() {
+  const items = [];
+
+  // 1. Open Tabs
+  for (const t of state.tabs) {
+    const isActive = t.id === state.activeTabId;
+    items.push({
+      kind: 'tab',
+      badge: 'Tab',
+      icon: '&#128194;',
+      title: t.title || 'Terminal',
+      sub: isActive ? 'Currently active tab' : `Switch to open ${t.type || 'terminal'} tab`,
+      keywords: `${t.title || ''} ${t.type || ''} tab switch`,
+      run: () => activateTab(t.id)
+    });
+  }
+
+  // 2. Saved Sessions
+  for (const s of state.sessions) {
+    const proto = String(s.type || 'ssh').toUpperCase();
+    const endpoint = s.host ? `${s.username ? `${s.username}@` : ''}${s.host}:${s.port || 22}` : proto;
+    items.push({
+      kind: 'session',
+      badge: 'Session',
+      icon: '&#128187;',
+      title: s.name || s.host || 'Session',
+      sub: `${proto} • ${endpoint}${s.folder ? ` • [${s.folder}]` : ''}`,
+      keywords: `${s.name || ''} ${s.host || ''} ${s.username || ''} ${s.folder || ''} ${proto} session connect`,
+      run: () => createTerminalTab(s)
+    });
+  }
+
+  // 3. Macros
+  for (const m of state.snippets) {
+    const firstLine = String(m.command || '').split(/\r?\n/)[0] || '';
+    items.push({
+      kind: 'macro',
+      badge: 'Macro',
+      icon: '&#9889;',
+      title: m.name || 'Macro',
+      sub: `[${m.category || 'General'}] ${firstLine}`,
+      keywords: `${m.name || ''} ${m.category || ''} ${m.command || ''} ${m.description || ''} macro snippet`,
+      run: () => runSnippet(m)
+    });
+  }
+
+  // 4. SSH Tunnels
+  for (const tun of state.tunnels) {
+    const isRunning = tun.status === 'running' || tun.status === 'connecting';
+    const mode = String(tun.mode || 'L').toUpperCase();
+    const detail = mode === 'D'
+      ? `SOCKS5 :${tun.localPort} via ${tun.sshHost}`
+      : `${tun.bindAddress || '127.0.0.1'}:${tun.localPort} ↔ ${tun.remoteHost || '127.0.0.1'}:${tun.remotePort} via ${tun.sshHost}`;
+    items.push({
+      kind: 'tunnel',
+      badge: 'Tunnel',
+      icon: '&#128279;',
+      title: `${tun.name || 'SSH Tunnel'} (${isRunning ? 'Stop' : 'Start'})`,
+      sub: `${isRunning ? 'Running' : 'Stopped'} • -${mode} • ${detail}`,
+      keywords: `${tun.name || ''} ${tun.sshHost || ''} ${tun.localPort || ''} ${tun.remoteHost || ''} tunnel port forward`,
+      run: async () => {
+        if (isRunning) await window.mobaApi.tunnels.stop(tun.id);
+        else await window.mobaApi.tunnels.start(tun.id);
+      }
+    });
+  }
+
+  // 5. Built-in Actions
+  const actions = [
+    { icon: '&#10133;', title: 'New Session...', sub: 'Open Session Settings wizard (SSH / Telnet / SFTP)', keywords: 'new session ssh telnet sftp', run: () => openSessionModal(null, 'ssh') },
+    { icon: '&#128421;', title: 'New Local Terminal', sub: 'Ctrl+T • Open local PowerShell/CMD tab', keywords: 'local terminal shell powershell cmd', run: () => openQuickLocal() },
+    { icon: '&#128279;', title: 'Open SSH Tunneling Manager', sub: 'Manage Local (-L), Remote (-R), and SOCKS5 (-D) tunnels', keywords: 'tunnel tunneling port forward socks5', run: () => openTunnelsModal() },
+    { icon: '&#128279;', title: 'New SSH Tunnel...', sub: 'Create a new SSH port forwarding tunnel', keywords: 'new tunnel create port forward', run: () => openTunnelEditorModal(null) },
+    { icon: '&#9889;', title: 'New Macro...', sub: 'Save a reusable command macro', keywords: 'new macro snippet command', run: () => openSnippetModal(null) },
+    {
+      icon: '&#9881;',
+      title: state.multiExec ? 'Exit MultiExec Mode' : 'Enter MultiExec Mode',
+      sub: 'Broadcast commands to multiple open terminals simultaneously',
+      keywords: 'multiexec multi exec broadcast',
+      run: () => (state.multiExec ? exitMultiExecMode() : enterMultiExecMode())
+    },
+    { icon: '&#9633;', title: 'Split: Single View (1 Terminal)', sub: 'Switch layout to single pane', keywords: 'split single 1 view layout', run: () => setSplitMode('single') },
+    { icon: '&#9703;', title: 'Split: 2 Terminals (Vertical)', sub: 'Side-by-side vertical split layout', keywords: 'split vertical 2 layout', run: () => setSplitMode('v2') },
+    { icon: '&#9705;', title: 'Split: 2 Terminals (Horizontal)', sub: 'Top-and-bottom horizontal split layout', keywords: 'split horizontal 2 layout', run: () => setSplitMode('h2') },
+    { icon: '&#8862;', title: 'Split: 4 Terminals (2x2 Quad Grid)', sub: 'Four-pane quad grid layout', keywords: 'split quad 4 grid layout', run: () => setSplitMode('quad') },
+    { icon: '&#9776;', title: 'Toggle Left Sidebar', sub: 'Ctrl+B • Show or hide Sessions / SFTP / Macros sidebar', keywords: 'sidebar toggle hide show', run: () => toggleSidebar() },
+    { icon: '&#128269;', title: 'Find in Terminal', sub: 'Ctrl+F • Search text inside active terminal', keywords: 'find search terminal', run: () => document.getElementById('btn-find')?.click() },
+    { icon: '&#127912;', title: 'Customize Terminal Colors', sub: 'Open Visual Theme Gallery and live SSH preview', keywords: 'colors theme dracula tokyo nord catppuccin', run: () => openTerminalColorsModal('global') },
+    { icon: '&#128273;', title: 'Manage Credentials & Passwords', sub: 'Open NovaX Credential Vault', keywords: 'credentials passwords vault master', run: () => openCredentialsModal() },
+    { icon: '&#9881;', title: 'Open Settings', sub: 'NovaX Configuration (General, Terminal, SSH, Security)', keywords: 'settings config preferences known hosts', run: () => openSettingsModal() }
+  ];
+
+  if (state.activeTabId && state.activeTabId !== HOME_TAB_ID) {
+    actions.push({
+      icon: '&#10006;',
+      title: 'Close Active Tab',
+      sub: 'Ctrl+W • Close the currently selected tab',
+      keywords: 'close tab',
+      run: () => closeTab(state.activeTabId)
+    });
+  }
+
+  for (const a of actions) {
+    items.push({ kind: 'action', badge: 'Action', ...a });
+  }
+
+  return items;
+}
+
+function scoreCommandPaletteItem(item, rawQuery) {
+  let q = rawQuery.trim().toLowerCase();
+  let kindFilter = null;
+  if (q.startsWith('>')) { kindFilter = 'action'; q = q.slice(1).trim(); }
+  else if (q.startsWith('@')) { kindFilter = 'session'; q = q.slice(1).trim(); }
+  else if (q.startsWith('!')) { kindFilter = 'macro'; q = q.slice(1).trim(); }
+  else if (q.startsWith('#')) { kindFilter = 'tunnel'; q = q.slice(1).trim(); }
+
+  if (kindFilter && item.kind !== kindFilter) return -1;
+  if (!q) {
+    const order = { session: 50, macro: 40, tunnel: 30, tab: 20, action: 10 };
+    return order[item.kind] || 1;
+  }
+
+  const title = String(item.title || '').toLowerCase();
+  const sub = String(item.sub || '').toLowerCase();
+  const kw = String(item.keywords || '').toLowerCase();
+
+  if (title === q) return 1000;
+  if (title.startsWith(q)) return 600;
+  if (title.includes(q)) return 400;
+  if (sub.includes(q)) return 250;
+  if (kw.includes(q)) return 150;
+
+  // Multi-word AND match
+  const tokens = q.split(/\s+/).filter(Boolean);
+  if (tokens.length > 1) {
+    const hay = `${title} ${sub} ${kw}`;
+    if (tokens.every((tok) => hay.includes(tok))) return 180;
+  }
+  return -1;
+}
+
+function renderCommandPalette() {
+  const listEl = document.getElementById('cmd-palette-list');
+  const inputEl = document.getElementById('cmd-palette-input');
+  if (!listEl || !inputEl) return;
+
+  const q = inputEl.value || '';
+  const all = buildCommandPaletteItems();
+  const scored = [];
+  for (const item of all) {
+    const score = scoreCommandPaletteItem(item, q);
+    if (score >= 0) scored.push({ item, score });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  cmdPaletteFiltered = scored.slice(0, 40).map((x) => x.item);
+
+  if (cmdPaletteSelectedIdx >= cmdPaletteFiltered.length) cmdPaletteSelectedIdx = 0;
+  if (cmdPaletteSelectedIdx < 0) cmdPaletteSelectedIdx = 0;
+
+  listEl.innerHTML = '';
+  if (!cmdPaletteFiltered.length) {
+    listEl.innerHTML = '<div class="cp-empty">No matching sessions, macros, tunnels, or actions.</div>';
+    return;
+  }
+
+  cmdPaletteFiltered.forEach((item, idx) => {
+    const row = document.createElement('div');
+    row.className = `cp-item${idx === cmdPaletteSelectedIdx ? ' active' : ''}`;
+    row.innerHTML = `
+      <div class="cp-item-left">
+        <span class="cp-item-ico">${item.icon}</span>
+        <div class="cp-item-text">
+          <div class="cp-item-title">${escapeHtmlSafe(item.title)}</div>
+          <div class="cp-item-sub">${escapeHtmlSafe(item.sub || '')}</div>
+        </div>
+      </div>
+      <span class="cp-badge cp-badge-${item.kind}">${escapeHtmlSafe(item.badge)}</span>
+    `;
+    row.addEventListener('mouseenter', () => {
+      if (cmdPaletteSelectedIdx !== idx) {
+        cmdPaletteSelectedIdx = idx;
+        listEl.querySelectorAll('.cp-item').forEach((el, i) => el.classList.toggle('active', i === idx));
+      }
+    });
+    row.addEventListener('click', () => executeCommandPaletteItem(item));
+    listEl.appendChild(row);
+  });
+
+  const activeRow = listEl.querySelector('.cp-item.active');
+  activeRow?.scrollIntoView({ block: 'nearest' });
+}
+
+function executeCommandPaletteItem(item) {
+  if (!item) return;
+  closeCommandPalette(false);
+  try {
+    item.run?.();
+  } catch (err) {
+    els.statusText.textContent = `Command failed: ${err.message}`;
+  }
+}
+
+function openCommandPalette() {
+  const modal = document.getElementById('cmd-palette-modal');
+  const input = document.getElementById('cmd-palette-input');
+  if (!modal || !input) return;
+  cmdPaletteSelectedIdx = 0;
+  input.value = '';
+  modal.classList.remove('hidden');
+  renderCommandPalette();
+  setTimeout(() => input.focus(), 10);
+}
+
+function closeCommandPalette(refocusTerm = true) {
+  const modal = document.getElementById('cmd-palette-modal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  modal.classList.add('hidden');
+  if (refocusTerm) {
+    const active = getTab(state.activeTabId);
+    active?.term?.focus();
+  }
+}
+
+function toggleCommandPalette() {
+  const modal = document.getElementById('cmd-palette-modal');
+  if (!modal) return;
+  if (modal.classList.contains('hidden')) openCommandPalette();
+  else closeCommandPalette();
 }
 
 async function init() {

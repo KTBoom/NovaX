@@ -499,15 +499,6 @@ function hexToRgbTriplet(hex) {
   return `${r},${g},${b}`;
 }
 
-function serializeMxtColors(colors) {
-  const merged = { ...getDefaultTerminalColors(), ...(colors || {}) };
-  const lines = ['[Colors]'];
-  for (const key of MXTCOLOR_KEYS) {
-    lines.push(`${key}=${hexToRgbTriplet(merged[key])}`);
-  }
-  return `${lines.join('\r\n')}\r\n`;
-}
-
 function parseColorThemeContent(raw) {
   if (!raw || typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -555,7 +546,7 @@ function parseColorThemeContent(raw) {
     } catch {}
   }
 
-  // 2. Try .mxtcolors / .ini or Xresources (.xres / .txt)
+  // 2. Try .ini or Xresources (.xres / .txt)
   const out = { ...getDefaultTerminalColors() };
   let hits = 0;
   const xresIndexMap = [
@@ -700,9 +691,6 @@ function loadSettings() {
       if (loaded.terminalHomeDir && !fs.existsSync(loaded.terminalHomeDir)) {
         loaded.terminalHomeDir = resolveDefaultDocumentsDir();
       }
-      if (loaded.logDirectory && loaded.logDirectory.endsWith('MobaXterm_Logs') && !fs.existsSync(loaded.logDirectory)) {
-        loaded.logDirectory = path.join(loaded.terminalHomeDir || resolveDefaultDocumentsDir(), 'NovaX_Logs');
-      }
       loaded.terminalColors = { ...getDefaultTerminalColors(), ...(loaded.terminalColors || {}) };
       if (!loaded.customColorThemes || typeof loaded.customColorThemes !== 'object' || Array.isArray(loaded.customColorThemes)) {
         loaded.customColorThemes = {};
@@ -739,7 +727,7 @@ function deriveMasterKey(password, saltHex) {
 }
 
 function computeVerifierHash(keyBuf) {
-  return crypto.createHmac('sha256', keyBuf).update('mobaxterm-master-verify').digest('hex');
+  return crypto.createHmac('sha256', keyBuf).update('novax-master-verify').digest('hex');
 }
 
 function verifyMasterPassword(password, meta) {
@@ -1039,75 +1027,12 @@ function saveCredentials(list) {
   }
 }
 
-// Serialize/Parse MobaXterm .mxtsessions INI format & JSON
-function serializeMxtSessions(sessions) {
-  const byFolder = new Map();
-  for (const s of sessions) {
-    const folder = normalizeFolderPath(s.folder || '');
-    if (!byFolder.has(folder)) byFolder.set(folder, []);
-    byFolder.get(folder).push(s);
-  }
-
-  const lines = [];
-  let idx = 0;
-  for (const [folder, items] of byFolder.entries()) {
-    const suffix = idx === 0 ? '' : `_${idx}`;
-    lines.push(`[Bookmarks${suffix}]`);
-    lines.push(`SubRep=${folder.replace(/\//g, '\\')}`);
-    lines.push('ImgNum=41');
-    for (const s of items) {
-      const protoCode = s.type === 'local' ? '10' : '0';
-      const hostPart = s.type === 'local' ? (s.shell || 'powershell.exe') : (s.host || '127.0.0.1');
-      const portPart = s.port || 22;
-      const userPart = s.username || '';
-      const cmdPart = s.startupCmd || '';
-      const keyPart = s.privateKeyPath || '';
-      lines.push(`${s.name}=#${protoCode}#0%${hostPart}%${portPart}%${userPart}%%-1%-1%${cmdPart}%${keyPart}%0%0`);
-    }
-    lines.push('');
-    idx++;
-  }
-  return lines.join('\r\n');
-}
-
+// Parse NovaX JSON sessions export
 function parseImportedSessions(content) {
-  const trimmed = content.trim();
-  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-    const parsed = JSON.parse(trimmed);
-    if (Array.isArray(parsed)) return parsed;
-  }
-
-  // Parse .mxtsessions INI lines
-  const imported = [];
-  let currentFolder = 'Imported';
-  for (const rawLine of trimmed.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith(';') || line.startsWith('[')) continue;
-    if (line.startsWith('SubRep=')) {
-      currentFolder = line.slice('SubRep='.length).trim() || 'Imported';
-      continue;
-    }
-    if (line.startsWith('ImgNum=')) continue;
-    const eqIdx = line.indexOf('=');
-    if (eqIdx <= 0) continue;
-    const name = line.slice(0, eqIdx).trim();
-    const rhs = line.slice(eqIdx + 1);
-    const parts = rhs.split('%');
-    const isLocal = rhs.includes('#10#') || (parts[1] || '').endsWith('.exe');
-    imported.push({
-      id: `imp-${Date.now()}-${imported.length}`,
-      name,
-      folder: currentFolder,
-      type: isLocal ? 'local' : 'ssh',
-      host: isLocal ? '' : (parts[1] || '127.0.0.1'),
-      port: Number(parts[2]) || 22,
-      username: parts[3] || 'root',
-      startupCmd: parts[7] || '',
-      privateKeyPath: parts[8] || '',
-      shell: isLocal ? (parts[1] || 'powershell.exe') : 'powershell.exe'
-    });
-  }
-  return imported;
+  const trimmed = String(content || '').trim();
+  if (!trimmed) return [];
+  const parsed = JSON.parse(trimmed);
+  return Array.isArray(parsed) ? parsed : [];
 }
 
 function formatMobaLogFilename(template, entry) {
@@ -2447,7 +2372,7 @@ app.whenReady().then(() => {
     app.quit();
   });
 
-  // Sessions CRUD + Export / Import (.mxtsessions & .json) + Folder Management
+  // Sessions CRUD + Export / Import (.json) + Folder Management
   ipcMain.handle('sessions:list', () => loadSessions());
 
   ipcMain.handle('sessions:save', (_event, session) => {
@@ -2638,31 +2563,27 @@ app.whenReady().then(() => {
       : 'NovaX_Sessions';
     const save = await dialog.showSaveDialog(mainWindow, {
       title: targetFolder ? `Export sessions from "${targetFolder}"` : 'Export NovaX Sessions',
-      defaultPath: `${safePrefix}.mxtsessions`,
+      defaultPath: `${safePrefix}.json`,
       filters: [
-        { name: 'NovaX Sessions (*.mxtsessions)', extensions: ['mxtsessions'] },
-        { name: 'JSON Backup (*.json)', extensions: ['json'] }
+        { name: 'NovaX Sessions (*.json)', extensions: ['json'] }
       ]
     });
     if (save.canceled || !save.filePath) return { canceled: true };
 
-    const isJson = save.filePath.toLowerCase().endsWith('.json');
-    const content = isJson
-      ? JSON.stringify(sessions, null, 2)
-      : serializeMxtSessions(sessions);
-    fs.writeFileSync(save.filePath, content, 'utf8');
-    return { ok: true, filePath: save.filePath, count: sessions.length };
+    const outPath = save.filePath.toLowerCase().endsWith('.json') ? save.filePath : `${save.filePath}.json`;
+    fs.writeFileSync(outPath, JSON.stringify(sessions, null, 2), 'utf8');
+    return { ok: true, filePath: outPath, count: sessions.length };
   });
 
   ipcMain.handle('sessions:importFile', async (_event, opts = {}) => {
     const targetFolder = opts?.targetFolder ? String(opts.targetFolder).trim() : '';
     const pick = await dialog.showOpenDialog(mainWindow, {
       title: targetFolder
-        ? `Import sessions into "${targetFolder}" (.mxtsessions or .json)`
-        : 'Import NovaX Sessions (.mxtsessions or .json)',
+        ? `Import sessions into "${targetFolder}" (.json)`
+        : 'Import NovaX Sessions (.json)',
       properties: ['openFile'],
       filters: [
-        { name: 'Sessions (*.mxtsessions, *.json)', extensions: ['mxtsessions', 'json'] }
+        { name: 'NovaX Sessions (*.json)', extensions: ['json'] }
       ]
     });
     if (pick.canceled || !pick.filePaths.length) return { canceled: true };
@@ -2738,7 +2659,7 @@ app.whenReady().then(() => {
         title: 'Open a color theme file',
         properties: ['openFile'],
         filters: [
-          { name: 'Color theme files (*.mxtcolors;*.ini;*.json;*.txt;*.xres)', extensions: ['mxtcolors', 'ini', 'json', 'txt', 'xres'] },
+          { name: 'Color theme files (*.json;*.ini;*.txt;*.xres)', extensions: ['json', 'ini', 'txt', 'xres'] },
           { name: 'All Files (*.*)', extensions: ['*'] }
         ]
       });
@@ -2758,14 +2679,19 @@ app.whenReady().then(() => {
     const safeFileBase = rawName.replace(/[\\/:*?"<>|\s]+/g, '_').replace(/^_+|_+$/g, '') || 'Current_global_color_theme';
     const save = await dialog.showSaveDialog(mainWindow, {
       title: 'Save color theme as...',
-      defaultPath: `${safeFileBase}.mxtcolors`,
+      defaultPath: `${safeFileBase}.json`,
       filters: [
-        { name: 'Color theme (*.mxtcolors)', extensions: ['mxtcolors'] }
+        { name: 'NovaX Color Theme (*.json)', extensions: ['json'] }
       ]
     });
     if (save.canceled || !save.filePath) return { canceled: true };
-    const outPath = save.filePath.toLowerCase().endsWith('.mxtcolors') ? save.filePath : `${save.filePath}.mxtcolors`;
-    fs.writeFileSync(outPath, serializeMxtColors(payload?.colors), 'utf8');
+    const outPath = save.filePath.toLowerCase().endsWith('.json') ? save.filePath : `${save.filePath}.json`;
+    const themePayload = {
+      name: rawName,
+      ...getDefaultTerminalColors(),
+      ...(payload?.colors || {})
+    };
+    fs.writeFileSync(outPath, JSON.stringify(themePayload, null, 2), 'utf8');
     return { ok: true, filePath: outPath };
   });
   ipcMain.handle('presets:get', () => loadSessionPresets());

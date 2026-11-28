@@ -3,6 +3,7 @@
   "productName": "NovaX",
   "version": "0.1.0",
   "description": "NovaX — Multi-tabbed terminal, SSH, Telnet, and SFTP client",
+  "license": "MIT",
   "author": "NovaX",
   "main": "src/main.js",
   "scripts": {
