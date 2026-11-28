@@ -144,9 +144,9 @@
             <span class="vtab-text">SFTP</span>
           </button>
 
-          <button class="sidebar-tab" data-panel="snippets" id="vtab-snippets" title="Command Snippets / Macros">
+          <button class="sidebar-tab" data-panel="snippets" id="vtab-snippets" title="Macros (Saved Commands)">
             <span class="vtab-icon snippets">&#9889;</span>
-            <span class="vtab-text">Snippets</span>
+            <span class="vtab-text">Macros</span>
           </button>
         </div>
 
@@ -217,11 +217,11 @@
             </div>
           </section>
 
-          <!-- Command Snippets / Macros Panel -->
+          <!-- Macros Panel -->
           <section id="panel-snippets" class="sidebar-panel">
             <div class="snippets-header">
-              <input id="snippets-filter" type="text" placeholder="Filter snippets..." />
-              <button type="button" id="btn-new-snippet" class="mini-btn snippets-add-btn" title="New Command Snippet">+ New</button>
+              <input id="snippets-filter" type="text" placeholder="Filter macros..." />
+              <button type="button" id="btn-new-snippet" class="mini-btn snippets-add-btn" title="New Macro">+ New</button>
             </div>
             <div id="snippets-list" class="snippets-list"></div>
           </section>
@@ -1685,13 +1685,13 @@
     </div>
   </div>
 
-  <!-- New / Edit Command Snippet Modal -->
+  <!-- New / Edit Macro Modal -->
   <div id="snippet-modal" class="modal-backdrop hidden">
     <div class="modal snippet-modal">
       <div class="modal-header">
         <div class="modal-title-wrap">
           <span class="modal-title-icon">&#9889;</span>
-          <h2 id="snippet-modal-title">New Command Snippet</h2>
+          <h2 id="snippet-modal-title">New Macro</h2>
         </div>
         <button type="button" id="btn-snippet-close" class="mini-btn">x</button>
       </div>
@@ -1714,7 +1714,7 @@
         </div>
         <div class="form-row">
           <label for="snip-desc">Description (optional)</label>
-          <input id="snip-desc" type="text" placeholder="Short note about what this command does" />
+          <input id="snip-desc" type="text" placeholder="Short note about what this macro does" />
         </div>
         <div class="modal-footer tunnel-wizard-footer">
           <label class="checkbox-inline">
@@ -1730,13 +1730,13 @@
     </div>
   </div>
 
-  <!-- Snippet Variables Prompt Modal -->
+  <!-- Macro Variables Prompt Modal -->
   <div id="snippet-vars-modal" class="modal-backdrop hidden">
     <div class="modal snippet-vars-modal">
       <div class="modal-header">
         <div class="modal-title-wrap">
           <span class="modal-title-icon">&#9889;</span>
-          <h2 id="snip-vars-title">Run Snippet</h2>
+          <h2 id="snip-vars-title">Run Macro</h2>
         </div>
         <button type="button" id="btn-snip-vars-close" class="mini-btn">x</button>
       </div>

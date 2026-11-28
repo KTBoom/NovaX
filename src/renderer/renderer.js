@@ -5981,13 +5981,13 @@ function sendSnippetTextToTerminal(commandText, pressEnter = true) {
   if (state.multiExec) {
     const targets = state.tabs.filter((t) => t.term && !t.isSftpOnly && !state.multiExecExcludedIds.has(t.id));
     if (!targets.length) {
-      els.statusText.textContent = 'No active MultiExec terminals to run snippet.';
+      els.statusText.textContent = 'No active MultiExec terminals to run macro.';
       return;
     }
     for (const t of targets) {
       window.mobaApi.term.write(t.id, payload);
     }
-    els.statusText.textContent = `Ran snippet across ${targets.length} MultiExec terminal${targets.length === 1 ? '' : 's'}.`;
+    els.statusText.textContent = `Ran macro across ${targets.length} MultiExec terminal${targets.length === 1 ? '' : 's'}.`;
     const active = getTab(state.activeTabId);
     active?.term?.focus();
     return;
@@ -5995,7 +5995,7 @@ function sendSnippetTextToTerminal(commandText, pressEnter = true) {
 
   const active = getTab(state.activeTabId);
   if (!active || !active.term || active.isSftpOnly) {
-    els.statusText.textContent = 'Open a terminal tab first to run a snippet.';
+    els.statusText.textContent = 'Open a terminal tab first to run a macro.';
     return;
   }
   window.mobaApi.term.write(active.id, payload);
@@ -6034,8 +6034,8 @@ function renderSnippetsList() {
   if (!filtered.length) {
     listEl.innerHTML = `
       <div class="snippets-empty">
-        <div>${q ? 'No matching snippets found.' : 'No command snippets yet.<br>Save reusable commands with <code>{{var}}</code> placeholders and run them in 1 click.'}</div>
-        ${!q ? '<button type="button" id="btn-empty-new-snippet" class="moba-btn primary">+ New Snippet</button>' : ''}
+        <div>${q ? 'No matching macros found.' : 'No macros yet.<br>Save reusable commands with <code>{{var}}</code> placeholders and run them in 1 click.'}</div>
+        ${!q ? '<button type="button" id="btn-empty-new-snippet" class="moba-btn primary">+ New Macro</button>' : ''}
       </div>
     `;
     listEl.querySelector('#btn-empty-new-snippet')?.addEventListener('click', () => openSnippetModal(null));
@@ -6100,7 +6100,7 @@ function renderSnippetsList() {
           { icon: '<span style="color:#4ade80">&#9654;</span>', label: 'Run in terminal', onClick: () => runSnippet(s, true) },
           { icon: '<span style="color:#7dd3fc">&#128203;</span>', label: 'Paste without Enter', onClick: () => runSnippet(s, false) },
           { sep: true },
-          { icon: '<span style="color:#93c5fd">&#9998;</span>', label: 'Edit snippet...', onClick: () => openSnippetModal(s) },
+          { icon: '<span style="color:#93c5fd">&#9998;</span>', label: 'Edit macro...', onClick: () => openSnippetModal(s) },
           {
             icon: '<span style="color:#cbd5e1">&#128196;</span>',
             label: 'Duplicate',
@@ -6136,7 +6136,7 @@ function renderSnippetsList() {
 
 function openSnippetModal(existing = null) {
   const titleEl = document.getElementById('snippet-modal-title');
-  if (titleEl) titleEl.textContent = existing ? 'Edit Command Snippet' : 'New Command Snippet';
+  if (titleEl) titleEl.textContent = existing ? 'Edit Macro' : 'New Macro';
 
   const datalist = document.getElementById('snippet-categories-datalist');
   if (datalist) {
@@ -6169,7 +6169,7 @@ async function saveSnippetFromModal() {
   const id = document.getElementById('snip-id').value.trim();
   const payload = {
     id: id || `snip-${Date.now()}`,
-    name: document.getElementById('snip-name').value.trim() || 'Untitled Snippet',
+    name: document.getElementById('snip-name').value.trim() || 'Untitled Macro',
     category: document.getElementById('snip-category').value.trim() || 'General',
     command: document.getElementById('snip-command').value,
     description: document.getElementById('snip-desc').value.trim(),
