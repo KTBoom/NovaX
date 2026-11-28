@@ -3549,6 +3549,124 @@ html, body {
   color: #71717a;
 }
 
+/* SSH Host Key Verification & Known Hosts Manager */
+.known-hosts-box {
+  margin-top: 10px;
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kh-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kh-list-wrap {
+  max-height: 165px;
+  overflow-y: auto;
+  border: 1px solid #2e303b;
+  border-radius: 4px;
+  background: #131419;
+}
+
+.kh-table td {
+  font-size: 11px;
+  vertical-align: middle;
+}
+
+.kh-fp-cell {
+  font-family: Consolas, monospace;
+  font-size: 10.5px;
+  color: #93c5fd;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hostkey-dialog {
+  width: 530px;
+  max-width: calc(100vw - 32px);
+}
+
+.hostkey-dialog.changed-warning {
+  border-color: #ef4444;
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.35), 0 20px 50px rgba(0, 0, 0, 0.75);
+}
+
+.hostkey-body {
+  gap: 11px;
+}
+
+.hk-banner {
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 9px 11px;
+  border-radius: 5px;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: rgba(56, 189, 248, 0.08);
+  color: #e4e4e7;
+}
+
+.hostkey-dialog.changed-warning .hk-banner {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.14);
+  color: #fecaca;
+}
+
+.hk-info-card {
+  background: #121318;
+  border: 1px solid #2b2d38;
+  border-radius: 5px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hk-row {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 8px;
+  align-items: start;
+  font-size: 11.5px;
+}
+
+.hk-lbl {
+  color: #9ca3af;
+  font-weight: 600;
+}
+
+.hk-val {
+  color: #f4f4f5;
+  word-break: break-all;
+}
+
+.hk-fp {
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 11px;
+  color: #7dd3fc;
+}
+
+.hk-prev-row {
+  padding-top: 6px;
+  margin-top: 2px;
+  border-top: 1px dashed #3f3f46;
+}
+
+.hk-prev-row .hk-fp {
+  color: #fca5a5;
+}
+
+.hostkey-footer {
+  justify-content: space-between;
+  padding-top: 4px;
+}
+
 .wiz-checks-row {
   display: flex;
   align-items: center;

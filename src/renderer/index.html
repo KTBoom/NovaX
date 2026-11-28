@@ -1234,11 +1234,32 @@
         </div>
 
         <div class="wiz-subpanel" id="settings-panel-security">
-          <div id="set-master-status" class="sftp-status">Master Password: Not configured (credentials stored as plain JSON).</div>
-          <div style="display:flex;gap:8px;margin-top:6px">
+          <div id="set-master-status" class="sftp-status">Master Password: Not configured (credentials stored encrypted).</div>
+          <div style="display:flex;gap:8px;margin-top:4px">
             <button type="button" id="btn-set-master-pw" class="moba-btn primary" data-moba-hint="Encrypt saved passwords and credentials using a Master Password">&#128274; Configure Master Password</button>
             <button type="button" id="btn-set-open-creds-sec" class="moba-btn" data-moba-hint="Configure password management:<br>- Define whether to store passwords<br>- Define a master password<br>- Manage stored passwords">&#128273; Open Passwords &amp; Credentials</button>
           </div>
+
+          <fieldset class="wiz-fieldset known-hosts-box">
+            <legend>Trusted SSH Host Keys (known_hosts)</legend>
+            <div class="kh-head-row">
+              <span id="kh-count-label" class="sftp-status">0 trusted host(s) saved in NovaX.ini</span>
+              <button type="button" id="btn-kh-clear-all" class="mini-btn" disabled>Clear all</button>
+            </div>
+            <div class="kh-list-wrap">
+              <table class="moba-table kh-table">
+                <thead>
+                  <tr>
+                    <th>Host:Port</th>
+                    <th>Type</th>
+                    <th>SHA256 Fingerprint</th>
+                    <th style="width:42px"></th>
+                  </tr>
+                </thead>
+                <tbody id="kh-tbody"></tbody>
+              </table>
+            </div>
+          </fieldset>
         </div>
 
         <div class="icon-picker-footer" style="gap:10px">
@@ -1413,6 +1434,51 @@
         <div class="modal-btns">
           <button type="button" id="btn-tc-ok" class="moba-btn primary">&#10004; OK</button>
           <button type="button" id="btn-tc-cancel" class="moba-btn">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SSH Host Key Verification Modal (known_hosts) -->
+  <div id="hostkey-modal" class="modal-backdrop hidden">
+    <div id="hostkey-dialog" class="modal icon-picker-modal hostkey-dialog">
+      <div class="modal-header icon-picker-header">
+        <div class="modal-title-wrap">
+          <span id="hk-header-ico" class="modal-title-icon"></span>
+          <h2 id="hk-title">Verify SSH Host Key</h2>
+        </div>
+        <button type="button" id="btn-hk-close" class="mini-btn">x</button>
+      </div>
+      <div class="modal-body hostkey-body">
+        <div id="hk-banner" class="hk-banner"></div>
+        <div class="hk-info-card">
+          <div class="hk-row">
+            <span class="hk-lbl">Host:</span>
+            <span id="hk-host" class="hk-val"></span>
+          </div>
+          <div class="hk-row">
+            <span class="hk-lbl">Key type:</span>
+            <span id="hk-keytype" class="hk-val"></span>
+          </div>
+          <div class="hk-row">
+            <span class="hk-lbl">SHA256:</span>
+            <span id="hk-sha256" class="hk-val hk-fp"></span>
+          </div>
+          <div class="hk-row">
+            <span class="hk-lbl">MD5:</span>
+            <span id="hk-md5" class="hk-val hk-fp"></span>
+          </div>
+          <div id="hk-prev-row" class="hk-row hk-prev-row hidden">
+            <span class="hk-lbl">Saved SHA256:</span>
+            <span id="hk-prev-sha256" class="hk-val hk-fp"></span>
+          </div>
+        </div>
+        <div class="modal-footer hostkey-footer">
+          <button type="button" id="btn-hk-once" class="moba-btn">Connect Once</button>
+          <div class="modal-btns">
+            <button type="button" id="btn-hk-save" class="moba-btn primary">&#10004; Accept &amp; Save</button>
+            <button type="button" id="btn-hk-reject" class="moba-btn">Cancel</button>
+          </div>
         </div>
       </div>
     </div>

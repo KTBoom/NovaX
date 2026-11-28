@@ -110,5 +110,17 @@ contextBridge.exposeInMainWorld('mobaApi', {
   },
   monitor: {
     poll: (tabId) => ipcRenderer.invoke('monitor:poll', { tabId })
+  },
+  knownHosts: {
+    list: () => ipcRenderer.invoke('knownHosts:list'),
+    delete: (id) => ipcRenderer.invoke('knownHosts:delete', id),
+    deleteAll: () => ipcRenderer.invoke('knownHosts:deleteAll'),
+    onHostKeyPrompt: (cb) => {
+      const listener = (_e, payload) => cb(payload);
+      ipcRenderer.on('ssh:hostKeyPrompt', listener);
+      return () => ipcRenderer.removeListener('ssh:hostKeyPrompt', listener);
+    },
+    respondHostKey: (requestId, decision) =>
+      ipcRenderer.send('ssh:hostKeyResponse', { requestId, decision })
   }
 });

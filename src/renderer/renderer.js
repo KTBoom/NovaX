@@ -3044,6 +3044,121 @@ function maybeSyncLogDirWithHome(nextHomeDir) {
   lastSyncedHomeForLog = cleanHome;
 }
 
+async function renderKnownHostsTable() {
+  const tbody = document.getElementById('kh-tbody');
+  const countLbl = document.getElementById('kh-count-label');
+  const clearBtn = document.getElementById('btn-kh-clear-all');
+  if (!tbody) return;
+  try {
+    const list = await window.mobaApi.knownHosts.list();
+    if (countLbl) {
+      countLbl.textContent = `${list.length} trusted host${list.length === 1 ? '' : 's'} saved in NovaX.ini`;
+    }
+    if (clearBtn) clearBtn.disabled = list.length === 0;
+    tbody.innerHTML = '';
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#71717a;padding:12px">No trusted SSH host keys saved yet.</td></tr>';
+      return;
+    }
+    for (const item of list) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td></td>
+        <td></td>
+        <td class="kh-fp-cell"></td>
+        <td style="text-align:right"><button type="button" class="icon-action btn-kh-del" title="Remove host key">x</button></td>
+      `;
+      tr.children[0].textContent = `${item.host}:${item.port || 22}`;
+      tr.children[1].textContent = item.keyType || 'ssh';
+      tr.children[2].textContent = item.fingerprint || '';
+      tr.children[2].title = item.fingerprint || '';
+      tr.querySelector('.btn-kh-del').addEventListener('click', async () => {
+        await window.mobaApi.knownHosts.delete(item.id);
+        renderKnownHostsTable();
+      });
+      tbody.appendChild(tr);
+    }
+  } catch {}
+}
+
+const hostKeyPromptQueue = [];
+let activeHostKeyPrompt = null;
+
+function processNextHostKeyPrompt() {
+  if (activeHostKeyPrompt || hostKeyPromptQueue.length === 0) return;
+  const req = hostKeyPromptQueue.shift();
+  activeHostKeyPrompt = req;
+
+  const modal = document.getElementById('hostkey-modal');
+  const dialogEl = document.getElementById('hostkey-dialog');
+  const icoEl = document.getElementById('hk-header-ico');
+  const titleEl = document.getElementById('hk-title');
+  const bannerEl = document.getElementById('hk-banner');
+  const hostEl = document.getElementById('hk-host');
+  const typeEl = document.getElementById('hk-keytype');
+  const shaEl = document.getElementById('hk-sha256');
+  const md5El = document.getElementById('hk-md5');
+  const prevRow = document.getElementById('hk-prev-row');
+  const prevShaEl = document.getElementById('hk-prev-sha256');
+  const btnSave = document.getElementById('btn-hk-save');
+  const btnReject = document.getElementById('btn-hk-reject');
+  if (!modal || !dialogEl) {
+    window.mobaApi.knownHosts.respondHostKey(req.requestId, 'reject');
+    activeHostKeyPrompt = null;
+    processNextHostKeyPrompt();
+    return;
+  }
+
+  const isChanged = req.status === 'changed';
+  dialogEl.classList.toggle('changed-warning', isChanged);
+  if (icoEl) {
+    icoEl.innerHTML = isChanged
+      ? '<span style="color:#ef4444">&#9888;</span>'
+      : '<span style="color:#38bdf8">&#128737;</span>';
+  }
+  if (titleEl) {
+    titleEl.textContent = isChanged
+      ? 'WARNING: SSH Host Key Has Changed!'
+      : 'Verify Unknown SSH Host Key';
+  }
+  if (bannerEl) {
+    bannerEl.innerHTML = isChanged
+      ? `<b>REMOTE HOST IDENTIFICATION HAS CHANGED!</b><br>The host key for <b>${req.host}:${req.port}</b> does not match the saved key. This could indicate a Man-in-the-Middle attack, or the server was rebuilt/reinstalled.`
+      : `The authenticity of host <b>${req.host}:${req.port}</b> cannot be established yet.<br>Verify the fingerprint below before trusting this server.`;
+  }
+  if (hostEl) hostEl.textContent = `${req.host}:${req.port}`;
+  if (typeEl) typeEl.textContent = req.keyType || 'unknown';
+  if (shaEl) shaEl.textContent = req.fingerprint || '';
+  if (md5El) md5El.textContent = req.md5 || '';
+  if (prevRow) prevRow.classList.toggle('hidden', !isChanged);
+  if (prevShaEl) prevShaEl.textContent = req.previousFingerprint || '';
+  if (btnSave) {
+    btnSave.textContent = isChanged ? 'Update & Connect' : '✔ Accept & Save';
+    btnSave.classList.toggle('primary', !isChanged);
+  }
+  if (btnReject) {
+    btnReject.classList.toggle('primary', isChanged);
+  }
+  modal.classList.remove('hidden');
+  setTimeout(() => {
+    if (isChanged) btnReject?.focus();
+    else btnSave?.focus();
+  }, 0);
+}
+
+function resolveActiveHostKeyPrompt(decision) {
+  if (!activeHostKeyPrompt) return;
+  const req = activeHostKeyPrompt;
+  activeHostKeyPrompt = null;
+  document.getElementById('hostkey-modal')?.classList.add('hidden');
+  window.mobaApi.knownHosts.respondHostKey(req.requestId, decision);
+  if (hostKeyPromptQueue.length > 0) {
+    processNextHostKeyPrompt();
+  } else {
+    getTab(state.activeTabId)?.term?.focus();
+  }
+}
+
 function openSettingsModal() {
   const s = state.settings || {};
   state.stagedTerminalColors = normalizePaletteObj(s.terminalColors || DEFAULT_TERMINAL_COLORS);
@@ -3102,6 +3217,7 @@ function openSettingsModal() {
   document.getElementById('term-drawer-pastewarn')?.classList.add('hidden');
   document.getElementById('btn-term-paste-warn')?.classList.remove('active');
   updateMasterStatusText();
+  renderKnownHostsTable();
   selectSettingsTab('general');
   els.settingsModal?.classList.remove('hidden');
 }
@@ -4276,6 +4392,19 @@ function setupEvents() {
     closeSettingsModal();
     openCredentialsModal('credential');
   });
+  document.getElementById('btn-kh-clear-all')?.addEventListener('click', async () => {
+    if (!window.confirm('Remove all saved SSH host keys (known_hosts)?')) return;
+    await window.mobaApi.knownHosts.deleteAll();
+    renderKnownHostsTable();
+  });
+  document.getElementById('btn-hk-save')?.addEventListener('click', () => resolveActiveHostKeyPrompt('accept-save'));
+  document.getElementById('btn-hk-once')?.addEventListener('click', () => resolveActiveHostKeyPrompt('accept-once'));
+  document.getElementById('btn-hk-reject')?.addEventListener('click', () => resolveActiveHostKeyPrompt('reject'));
+  document.getElementById('btn-hk-close')?.addEventListener('click', () => resolveActiveHostKeyPrompt('reject'));
+  window.mobaApi.knownHosts?.onHostKeyPrompt((payload) => {
+    hostKeyPromptQueue.push(payload);
+    processNextHostKeyPrompt();
+  });
   document.getElementById('btn-term-paste-warn')?.addEventListener('click', () => {
     const d = document.getElementById('term-drawer-pastewarn');
     const b = document.getElementById('btn-term-paste-warn');
@@ -5236,6 +5365,24 @@ function setupEvents() {
   });
 
   window.addEventListener('keydown', (e) => {
+    if (activeHostKeyPrompt) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        const focusedId = document.activeElement?.id || '';
+        if (focusedId === 'btn-hk-once') resolveActiveHostKeyPrompt('accept-once');
+        else if (focusedId === 'btn-hk-reject') resolveActiveHostKeyPrompt('reject');
+        else if (focusedId === 'btn-hk-save') resolveActiveHostKeyPrompt('accept-save');
+        else resolveActiveHostKeyPrompt(activeHostKeyPrompt.status === 'changed' ? 'reject' : 'accept-save');
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        resolveActiveHostKeyPrompt('reject');
+        return;
+      }
+    }
     if (!e.ctrlKey || e.altKey) return;
     const key = e.key.toLowerCase();
     if (e.shiftKey && e.key === 'Insert' && state.multiExec) {

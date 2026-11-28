@@ -89,7 +89,8 @@ function createEmptyPortableStore() {
     sessionPresets: null,
     lastSessions: null,
     masterKey: null,
-    credentials: null
+    credentials: null,
+    knownHosts: null
   };
 }
 
@@ -140,6 +141,7 @@ function serializeNovaXIni(store) {
   writeArrayEntries('LastSessions', store.lastSessions);
   writePayloadEntry('MasterKey', store.masterKey);
   writePayloadEntry('Credentials', store.credentials);
+  writePayloadEntry('KnownHosts', store.knownHosts);
 
   return lines.join('\r\n');
 }
@@ -211,6 +213,7 @@ function parseNovaXIni(rawText) {
   store.lastSessions = readArraySection('LastSessions');
   store.masterKey = readPayloadSection('MasterKey');
   store.credentials = readPayloadSection('Credentials');
+  store.knownHosts = readPayloadSection('KnownHosts');
 
   return store;
 }
@@ -286,7 +289,8 @@ const FILE_TO_STORE_KEY = {
   'session_presets.json': 'sessionPresets',
   'settings.json': 'settings',
   'master_key.json': 'masterKey',
-  'credentials.json': 'credentials'
+  'credentials.json': 'credentials',
+  'known_hosts.json': 'knownHosts'
 };
 
 function readStoreSection(fileName, getDefaults) {
@@ -1367,14 +1371,109 @@ function openLocalTerminal({ tabId, shell = 'powershell.exe', cwd, cols = 100, r
   return { ok: true, backend: 'spawn', cwd: workingDir };
 }
 
+const loadKnownHosts = () => {
+  const parsed = readStoreSection('known_hosts.json', () => ({}));
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+};
+const saveKnownHosts = (map) => {
+  const clean = map && typeof map === 'object' && !Array.isArray(map) ? map : {};
+  writeStoreSection('known_hosts.json', clean);
+  return clean;
+};
+
+const pendingHostKeyPrompts = new Map();
+let hostKeyPromptSeq = 0;
+
+function parseSshHostKeyInfo(keyBuf) {
+  const buf = Buffer.isBuffer(keyBuf) ? keyBuf : Buffer.from(keyBuf || '');
+  let keyType = 'unknown';
+  try {
+    if (buf.length >= 4) {
+      const len = buf.readUInt32BE(0);
+      if (len > 0 && len <= 64 && 4 + len <= buf.length) {
+        keyType = buf.subarray(4, 4 + len).toString('ascii');
+      }
+    }
+  } catch {}
+  const fingerprint = `SHA256:${crypto.createHash('sha256').update(buf).digest('base64').replace(/=+$/, '')}`;
+  const md5Hex = crypto.createHash('md5').update(buf).digest('hex');
+  const md5 = (md5Hex.match(/.{2}/g) || []).join(':');
+  return { keyType, fingerprint, md5 };
+}
+
+function createSshHostVerifier(host, port) {
+  const hostStr = String(host || '').trim();
+  const portNum = Number(port) || 22;
+  const hostId = `${hostStr.toLowerCase()}:${portNum}`;
+
+  return (keyBuf, verify) => {
+    try {
+      const info = parseSshHostKeyInfo(keyBuf);
+      const known = loadKnownHosts();
+      const saved = known[hostId];
+
+      if (saved && saved.fingerprint === info.fingerprint) {
+        return verify(true);
+      }
+
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        return verify(false);
+      }
+
+      const requestId = `hk-${++hostKeyPromptSeq}-${Date.now()}`;
+      const status = saved ? 'changed' : 'new';
+      pendingHostKeyPrompts.set(requestId, {
+        resolveDecision: (decision) => {
+          if (decision === 'accept-save') {
+            const nextMap = loadKnownHosts();
+            const now = new Date().toISOString();
+            nextMap[hostId] = {
+              id: hostId,
+              host: hostStr,
+              port: portNum,
+              keyType: info.keyType,
+              fingerprint: info.fingerprint,
+              md5: info.md5,
+              firstSeen: saved?.firstSeen || now,
+              updatedAt: now
+            };
+            saveKnownHosts(nextMap);
+            verify(true);
+          } else if (decision === 'accept-once') {
+            verify(true);
+          } else {
+            verify(false);
+          }
+        }
+      });
+
+      sendToRenderer('ssh:hostKeyPrompt', {
+        requestId,
+        status,
+        host: hostStr,
+        port: portNum,
+        keyType: info.keyType,
+        fingerprint: info.fingerprint,
+        md5: info.md5,
+        previousFingerprint: saved?.fingerprint || '',
+        previousKeyType: saved?.keyType || '',
+        previousSeen: saved?.updatedAt || saved?.firstSeen || ''
+      });
+    } catch {
+      verify(false);
+    }
+  };
+}
+
 function buildSshConnectOpts(node, resolvedUsername, resolvedPassword) {
   const s = cachedSettings || loadSettings();
   const opts = {
     host: node.host,
     port: Number(node.port) || 22,
     username: resolvedUsername || node.username || 'root',
-    readyTimeout: 15000,
+    readyTimeout: 60000,
     tryKeyboard: true,
+    hostVerifier: createSshHostVerifier(node.host, node.port),
     compress: node.compression !== undefined ? Boolean(node.compression) : Boolean(s.sshCompression),
     keepaliveInterval: node.sshKeepalive !== false ? 60000 : 0
   };
@@ -3230,6 +3329,36 @@ app.whenReady().then(() => {
     const child = spawn(exe, [tempFile], { detached: true, stdio: 'ignore' });
     child.unref();
     return { ok: true, localPath: tempFile, mode: 'remote-sync' };
+  });
+
+  ipcMain.handle('knownHosts:list', () => {
+    const map = loadKnownHosts();
+    return Object.entries(map)
+      .map(([id, v]) => ({ id, ...v }))
+      .sort((a, b) => String(a.host || a.id).localeCompare(String(b.host || b.id)));
+  });
+
+  ipcMain.handle('knownHosts:delete', (_event, id) => {
+    const map = loadKnownHosts();
+    if (id && map[id]) {
+      delete map[id];
+      saveKnownHosts(map);
+    }
+    return Object.entries(map)
+      .map(([k, v]) => ({ id: k, ...v }))
+      .sort((a, b) => String(a.host || a.id).localeCompare(String(b.host || b.id)));
+  });
+
+  ipcMain.handle('knownHosts:deleteAll', () => {
+    saveKnownHosts({});
+    return [];
+  });
+
+  ipcMain.on('ssh:hostKeyResponse', (_event, { requestId, decision }) => {
+    const pending = pendingHostKeyPrompts.get(requestId);
+    if (!pending) return;
+    pendingHostKeyPrompts.delete(requestId);
+    pending.resolveDecision(decision);
   });
 
   ipcMain.handle('monitor:poll', async (_event, { tabId }) => {
