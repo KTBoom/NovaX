@@ -1708,8 +1708,11 @@
           </div>
           <div class="form-row" style="flex:0.9">
             <label for="snip-category">Category</label>
-            <input id="snip-category" type="text" list="snippet-categories-datalist" placeholder="e.g. Docker, System, Logs" />
-            <datalist id="snippet-categories-datalist"></datalist>
+            <div class="snip-cat-combo" id="snip-cat-combo">
+              <input id="snip-category" type="text" placeholder="General or type new category..." autocomplete="off" />
+              <button type="button" id="btn-snip-cat-toggle" class="snip-cat-toggle" title="Show all categories" aria-label="Show all categories">&#9662;</button>
+              <div id="snip-cat-dropdown" class="snip-cat-dropdown hidden"></div>
+            </div>
           </div>
         </div>
         <div class="form-row">

@@ -5156,6 +5156,25 @@ function setupEvents() {
   document.getElementById('btn-new-snippet')?.addEventListener('click', () => openSnippetModal(null));
   document.getElementById('btn-snippet-close')?.addEventListener('click', closeSnippetModal);
   document.getElementById('btn-snippet-cancel')?.addEventListener('click', closeSnippetModal);
+  document.getElementById('btn-snip-cat-toggle')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    toggleSnippetCategoryDropdown();
+  });
+  document.getElementById('snip-category')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeSnippetCategoryDropdown();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      openSnippetCategoryDropdown();
+    }
+  });
+  document.addEventListener('click', (e) => {
+    const combo = document.getElementById('snip-cat-combo');
+    if (combo && !combo.contains(e.target)) {
+      closeSnippetCategoryDropdown();
+    }
+  });
   document.getElementById('snippet-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     await saveSnippetFromModal();
@@ -6107,6 +6126,52 @@ function renderSnippetsList() {
       else state.collapsedSnippetCats.add(cat);
       renderSnippetsList();
     });
+    head.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showContextMenu(e.clientX, e.clientY, [
+        {
+          icon: '<span style="color:#4ade80">&#43;</span>',
+          label: 'New macro here',
+          onClick: () => openSnippetModal(null, cat)
+        },
+        { sep: true },
+        {
+          icon: '<span style="color:#93c5fd">&#9998;</span>',
+          label: 'Rename category...',
+          onClick: async () => {
+            const nextName = await askInputModal({
+              title: 'Rename Macro Category',
+              label: `New name for "${cat}"`,
+              defaultValue: cat,
+              placeholder: 'Category name'
+            });
+            if (!nextName || nextName === cat) return;
+            state.snippets = await window.mobaApi.snippets.renameCategory(cat, nextName);
+            if (state.collapsedSnippetCats.has(cat)) {
+              state.collapsedSnippetCats.delete(cat);
+              state.collapsedSnippetCats.add(nextName);
+            }
+            renderSnippetsList();
+          }
+        },
+        {
+          icon: '<span style="color:#f87171">&#128465;</span>',
+          label: 'Delete category',
+          onClick: async () => {
+            const totalInCat = state.snippets.filter(
+              (s) => (String(s.category || 'General').trim() || 'General') === cat
+            ).length;
+            if (!window.confirm(`Delete category "${cat}" and all ${totalInCat} macro${totalInCat === 1 ? '' : 's'} inside it?`)) {
+              return;
+            }
+            state.snippets = await window.mobaApi.snippets.deleteCategory(cat);
+            state.collapsedSnippetCats.delete(cat);
+            renderSnippetsList();
+          }
+        }
+      ]);
+    });
 
     const body = document.createElement('div');
     body.className = `snip-cat-items${isCollapsed ? ' collapsed' : ''}`;
@@ -6170,25 +6235,71 @@ function renderSnippetsList() {
   }
 }
 
-function openSnippetModal(existing = null) {
+function getExistingSnippetCategories() {
+  const counts = new Map();
+  for (const s of state.snippets) {
+    const cat = (String(s.category || 'General').trim() || 'General');
+    counts.set(cat, (counts.get(cat) || 0) + 1);
+  }
+  if (counts.size === 0) {
+    counts.set('General', 0);
+  }
+  return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+}
+
+function renderSnippetCategoryDropdown() {
+  const dropdown = document.getElementById('snip-cat-dropdown');
+  const input = document.getElementById('snip-category');
+  if (!dropdown) return;
+  const currentVal = (input?.value || '').trim();
+  const categories = getExistingSnippetCategories();
+  dropdown.innerHTML = '';
+  for (const [cat, count] of categories) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `snip-cat-option${currentVal === cat ? ' active' : ''}`;
+    btn.innerHTML = `
+      <span>${escapeHtmlSafe(cat)}</span>
+      <span class="snip-cat-option-count">${count}</span>
+    `;
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (input) input.value = cat;
+      closeSnippetCategoryDropdown();
+      input?.focus();
+    });
+    dropdown.appendChild(btn);
+  }
+}
+
+function openSnippetCategoryDropdown() {
+  const dropdown = document.getElementById('snip-cat-dropdown');
+  if (!dropdown) return;
+  renderSnippetCategoryDropdown();
+  dropdown.classList.remove('hidden');
+}
+
+function closeSnippetCategoryDropdown() {
+  document.getElementById('snip-cat-dropdown')?.classList.add('hidden');
+}
+
+function toggleSnippetCategoryDropdown() {
+  const dropdown = document.getElementById('snip-cat-dropdown');
+  if (!dropdown) return;
+  if (dropdown.classList.contains('hidden')) openSnippetCategoryDropdown();
+  else closeSnippetCategoryDropdown();
+}
+
+function openSnippetModal(existing = null, defaultCategory = null) {
   const titleEl = document.getElementById('snippet-modal-title');
   if (titleEl) titleEl.textContent = existing ? 'Edit Macro' : 'New Macro';
 
-  const datalist = document.getElementById('snippet-categories-datalist');
-  if (datalist) {
-    const cats = new Set(['General', 'System', 'Docker', 'Logs', 'Network']);
-    for (const s of state.snippets) {
-      if (s.category) cats.add(s.category);
-    }
-    datalist.innerHTML = [...cats]
-      .sort((a, b) => a.localeCompare(b))
-      .map((c) => `<option value="${escapeHtmlSafe(c)}"></option>`)
-      .join('');
-  }
+  closeSnippetCategoryDropdown();
 
   document.getElementById('snip-id').value = existing?.id || '';
   document.getElementById('snip-name').value = existing?.name || '';
-  document.getElementById('snip-category').value = existing?.category || 'General';
+  document.getElementById('snip-category').value = existing?.category || defaultCategory || 'General';
   document.getElementById('snip-command').value = existing?.command || '';
   document.getElementById('snip-desc').value = existing?.description || '';
   document.getElementById('snip-auto-enter').checked = existing ? existing.autoEnter !== false : true;
@@ -6198,6 +6309,7 @@ function openSnippetModal(existing = null) {
 }
 
 function closeSnippetModal() {
+  closeSnippetCategoryDropdown();
   document.getElementById('snippet-modal')?.classList.add('hidden');
 }
 

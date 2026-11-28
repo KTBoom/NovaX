@@ -3647,6 +3647,29 @@ function startSshTunnel(tunnelConfig) {
     return next;
   });
 
+  ipcMain.handle('snippets:renameCategory', (_event, oldCategory, newCategory) => {
+    const oldCat = String(oldCategory || '').trim() || 'General';
+    const nextCat = String(newCategory || '').trim() || 'General';
+    const list = readJsonList('snippets.json', () => []);
+    if (oldCat === nextCat) return list;
+    const next = list.map((s) => {
+      const cat = String(s.category || 'General').trim() || 'General';
+      return cat === oldCat ? { ...s, category: nextCat } : s;
+    });
+    writeJsonList('snippets.json', next);
+    return next;
+  });
+
+  ipcMain.handle('snippets:deleteCategory', (_event, category) => {
+    const targetCat = String(category || '').trim() || 'General';
+    const next = readJsonList('snippets.json', () => []).filter((s) => {
+      const cat = String(s.category || 'General').trim() || 'General';
+      return cat !== targetCat;
+    });
+    writeJsonList('snippets.json', next);
+    return next;
+  });
+
   ipcMain.handle('knownHosts:list', () => {
     const map = loadKnownHosts();
     return Object.entries(map)

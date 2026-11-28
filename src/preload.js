@@ -138,6 +138,8 @@ contextBridge.exposeInMainWorld('mobaApi', {
   snippets: {
     list: () => ipcRenderer.invoke('snippets:list'),
     save: (snippet) => ipcRenderer.invoke('snippets:save', snippet),
-    delete: (id) => ipcRenderer.invoke('snippets:delete', id)
+    delete: (id) => ipcRenderer.invoke('snippets:delete', id),
+    renameCategory: (oldCategory, newCategory) => ipcRenderer.invoke('snippets:renameCategory', oldCategory, newCategory),
+    deleteCategory: (category) => ipcRenderer.invoke('snippets:deleteCategory', category)
   }
 });
