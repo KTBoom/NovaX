@@ -1815,8 +1815,41 @@
     </div>
   </div>
 
-  <!-- Ping & DNS Tools Modal -->
-  <div id="net-tools-modal" class="modal-backdrop hidden">
+  <!-- Bulk Edit Sessions Modal -->
+  <div id="bulk-edit-modal" class="modal-backdrop hidden">
+    <div class="modal bulk-edit-modal">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-title-icon">&#9881;</span>
+          <h2>Bulk edit sessions</h2>
+        </div>
+        <button type="button" id="btn-bulk-close" class="mini-btn">x</button>
+      </div>
+      <div class="modal-body ssh-keys-body">
+        <div class="form-row">
+          <label for="bulk-scope">Apply to</label>
+          <select id="bulk-scope">
+            <option value="all">All saved sessions</option>
+            <option value="ssh">SSH sessions only</option>
+            <option value="telnet">Telnet sessions only</option>
+            <option value="sftp">SFTP sessions only</option>
+            <option value="local">Local shell sessions only</option>
+          </select>
+        </div>
+        <div class="bulk-hint">Tick only the settings you want to change. Unticked settings are left as they are.</div>
+        <div id="bulk-fields" class="bulk-fields"></div>
+        <div id="bulk-summary" class="sk-status-box">Select at least one setting.</div>
+        <div class="modal-footer" style="padding:8px 0 0;border-top:none">
+          <div class="modal-btns">
+            <button type="button" id="btn-bulk-apply" class="moba-btn primary" disabled>&#10004; Apply</button>
+            <button type="button" id="btn-bulk-cancel" class="moba-btn">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ping & DNS Tools Modal -->  <div id="net-tools-modal" class="modal-backdrop hidden">
     <div class="modal net-tools-modal">
       <div class="modal-header">
         <div class="modal-title-wrap">

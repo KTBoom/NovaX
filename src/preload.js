@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('mobaApi', {
     exit: () => ipcRenderer.send('app:exit')
   },
   sessions: {
+    bulkEdit: (patch, opts) => ipcRenderer.invoke('sessions:bulkEdit', patch, opts),
     list: () => ipcRenderer.invoke('sessions:list'),
     save: (session) => ipcRenderer.invoke('sessions:save', session),
     saveMany: (sessions) => ipcRenderer.invoke('sessions:saveMany', sessions),

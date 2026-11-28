@@ -2385,6 +2385,61 @@ app.whenReady().then(() => {
   // Sessions CRUD + Export / Import (.json) + Folder Management
   ipcMain.handle('sessions:list', () => loadSessions());
 
+  // Bulk edit selected settings across saved sessions (user-triggered; supports dry-run preview).
+  const BULK_EDIT_FIELDS = {
+    compression: { kind: 'bool', remoteOnly: true },
+    sshKeepalive: { kind: 'bool', remoteOnly: true },
+    followFolder: { kind: 'bool', remoteOnly: true },
+    browserType: { kind: 'enum', values: ['sftp', 'scp', 'none'], types: ['ssh'] },
+    colorScheme: { kind: 'string' },
+    scrollback: { kind: 'number', min: 100, max: 200000 },
+    fontSize: { kind: 'number', min: 6, max: 48 },
+    cursorBlink: { kind: 'bool' }
+  };
+
+  ipcMain.handle('sessions:bulkEdit', (_event, patch = {}, opts = {}) => {
+    const sessions = loadSessions();
+    const scope = String(opts.scope || 'all').toLowerCase();
+    const clean = {};
+    for (const [key, spec] of Object.entries(BULK_EDIT_FIELDS)) {
+      if (!Object.prototype.hasOwnProperty.call(patch, key)) continue;
+      const v = patch[key];
+      if (spec.kind === 'bool') clean[key] = Boolean(v);
+      else if (spec.kind === 'enum') {
+        if (spec.values.includes(v)) clean[key] = v;
+      } else if (spec.kind === 'number') {
+        const n = Math.round(Number(v));
+        if (Number.isFinite(n)) clean[key] = Math.min(spec.max, Math.max(spec.min, n));
+      } else if (spec.kind === 'string') {
+        if (String(v || '').trim()) clean[key] = String(v);
+      }
+    }
+
+    let matched = 0;
+    let changed = 0;
+    const next = sessions.map((s) => {
+      const type = String(s.type || 'ssh').toLowerCase();
+      if (scope !== 'all' && type !== scope) return s;
+      matched += 1;
+      const updated = { ...s };
+      for (const [key, value] of Object.entries(clean)) {
+        const spec = BULK_EDIT_FIELDS[key];
+        if (spec.remoteOnly && type === 'local') continue;
+        if (spec.types && !spec.types.includes(type)) continue;
+        updated[key] = value;
+        if (key === 'colorScheme') delete updated.customColors;
+      }
+      if (JSON.stringify(updated) !== JSON.stringify(s)) {
+        changed += 1;
+        return updated;
+      }
+      return s;
+    });
+
+    if (!opts.dryRun && changed > 0) saveSessions(next);
+    return { ok: true, total: sessions.length, matched, changed, dryRun: Boolean(opts.dryRun), sessions: opts.dryRun ? undefined : next };
+  });
+
   ipcMain.handle('sessions:save', (_event, session) => {
     const sessions = loadSessions();
     const idx = sessions.findIndex((s) => s.id === session.id);

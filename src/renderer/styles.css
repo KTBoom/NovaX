@@ -5705,3 +5705,12 @@ html, body {
 .net-log-err { color: #fca5a5; }
 
 .tools-popover { width: 250px; }
+
+.bulk-edit-modal { width: 560px; max-width: 95vw; }
+.bulk-hint { font-size: 11.5px; color: #94a3b8; }
+.bulk-fields { display: flex; flex-direction: column; gap: 6px; }
+.bulk-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 10px; background: #181b24; border: 1px solid #2b303d; border-radius: 6px; }
+.bulk-row label.bulk-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #e2e8f0; cursor: pointer; flex: 1; }
+.bulk-row .bulk-ctl { width: 190px; }
+.bulk-row .bulk-ctl:disabled { opacity: 0.45; }
+.bulk-note { font-size: 10.5px; color: #64748b; }

@@ -4375,6 +4375,11 @@ function setupEvents() {
         label: 'Export all sessions (.json)...',
         onClick: handleExportSessions
       },
+      {
+        icon: '<span style="color:#4ade80">&#9881;</span>',
+        label: 'Bulk edit sessions...',
+        onClick: openBulkEditModal
+      },
       { sep: true },
       {
         icon: '<span style="color:#cbd5e1">&#128203;</span>',
@@ -6590,6 +6595,7 @@ function buildCommandPaletteItems() {
     { icon: '&#9776;', title: 'Toggle Left Sidebar', sub: 'Ctrl+B • Show or hide Sessions / SFTP / Macros sidebar', keywords: 'sidebar toggle hide show', run: () => toggleSidebar() },
     { icon: '&#128269;', title: 'Find in Terminal', sub: 'Ctrl+F • Search text inside active terminal', keywords: 'find search terminal', run: () => document.getElementById('btn-find')?.click() },
     { icon: '&#127912;', title: 'Customize Terminal Colors', sub: 'Open Visual Theme Gallery and live SSH preview', keywords: 'colors theme dracula tokyo nord catppuccin', run: () => openTerminalColorsModal('global') },
+    { icon: '&#9881;', title: 'Bulk Edit Sessions...', sub: 'Change compression, colors, keepalive, scrollback and more on many sessions', keywords: 'bulk edit sessions apply all compression keepalive scrollback colors', run: () => openBulkEditModal() },
     { icon: '&#128273;', title: 'Manage Credentials & Passwords', sub: 'Open NovaX Credential Vault', keywords: 'credentials passwords vault master', run: () => openCredentialsModal() },
     { icon: '&#127760;', title: 'Tools: Ping Monitor', sub: 'Live latency chart and packet loss for any host', keywords: 'network ping monitor latency packet loss', run: () => openNetToolsModal('ping') },
     { icon: '&#127760;', title: 'Tools: DNS Lookup', sub: 'Resolve A / AAAA / CNAME / MX / NS / TXT records', keywords: 'network dns lookup resolve nslookup', run: () => openNetToolsModal('dns') },
@@ -6764,6 +6770,7 @@ function initSshKeysModalHelpers() {
     saveTabOutputToFile(state.activeTabId);
   });
   initNetToolsHelpers();
+  initBulkEditHelpers();
 }
 
 // Tools: Ping Monitor & DNS Lookup
@@ -7208,6 +7215,123 @@ async function deploySshKeyFromModal() {
     setSshKeyStatusBox('sk-deploy-status', 'ok', `${msg}${boundNote}`);
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+// Bulk edit sessions
+const BULK_FIELDS = [
+  { key: 'compression', label: 'Compression', type: 'bool', def: false, note: 'SSH / Telnet / SFTP' },
+  { key: 'sshKeepalive', label: 'SSH keepalive', type: 'bool', def: true, note: 'SSH / Telnet / SFTP' },
+  { key: 'followFolder', label: 'Follow terminal folder', type: 'bool', def: true, note: 'SSH / Telnet / SFTP' },
+  { key: 'browserType', label: 'SFTP sidebar mode', type: 'select', def: 'none', options: [['sftp', 'SFTP'], ['scp', 'SCP'], ['none', 'Off']], note: 'SSH only' },
+  { key: 'colorScheme', label: 'Terminal colors', type: 'select', def: 'Current global color theme', options: [['Current global color theme', 'Current global color theme']], note: 'Clears per-session custom colors' },
+  { key: 'scrollback', label: 'Scrollback lines', type: 'number', def: 5000, min: 100, max: 200000 },
+  { key: 'fontSize', label: 'Font size', type: 'number', def: 14, min: 6, max: 48 },
+  { key: 'cursorBlink', label: 'Cursor blink', type: 'bool', def: false }
+];
+let bulkPreviewTimer = null;
+
+function initBulkEditHelpers() {
+  document.getElementById('btn-bulk-close')?.addEventListener('click', closeBulkEditModal);
+  document.getElementById('btn-bulk-cancel')?.addEventListener('click', closeBulkEditModal);
+  document.getElementById('bulk-edit-modal')?.addEventListener('click', (e) => {
+    if (e.target?.id === 'bulk-edit-modal') closeBulkEditModal();
+  });
+  document.getElementById('bulk-scope')?.addEventListener('change', refreshBulkPreview);
+  document.getElementById('btn-bulk-apply')?.addEventListener('click', applyBulkEdit);
+}
+
+function collectBulkPatch() {
+  const patch = {};
+  for (const f of BULK_FIELDS) {
+    if (!document.getElementById(`bulk-chk-${f.key}`)?.checked) continue;
+    const ctl = document.getElementById(`bulk-val-${f.key}`);
+    if (!ctl) continue;
+    if (f.type === 'bool') patch[f.key] = ctl.value === 'on';
+    else if (f.type === 'number') patch[f.key] = Number(ctl.value);
+    else patch[f.key] = ctl.value;
+  }
+  return patch;
+}
+
+function openBulkEditModal() {
+  const box = document.getElementById('bulk-fields');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const f of BULK_FIELDS) {
+    const row = document.createElement('div');
+    row.className = 'bulk-row';
+    let ctl;
+    if (f.type === 'number') {
+      ctl = `<input id="bulk-val-${f.key}" class="bulk-ctl" type="number" min="${f.min}" max="${f.max}" value="${f.def}" disabled />`;
+    } else {
+      const opts = f.type === 'bool'
+        ? [['on', 'On'], ['off', 'Off']]
+        : f.options;
+      const sel = f.type === 'bool' ? (f.def ? 'on' : 'off') : f.def;
+      ctl = `<select id="bulk-val-${f.key}" class="bulk-ctl" disabled>${opts.map(([v, l]) => `<option value="${escapeHtmlSafe(v)}"${v === sel ? ' selected' : ''}>${escapeHtmlSafe(l)}</option>`).join('')}</select>`;
+    }
+    row.innerHTML = `
+      <label class="bulk-check">
+        <input type="checkbox" id="bulk-chk-${f.key}" />
+        <span>${escapeHtmlSafe(f.label)}${f.note ? ` <span class="bulk-note">(${escapeHtmlSafe(f.note)})</span>` : ''}</span>
+      </label>
+      ${ctl}`;
+    const chk = row.querySelector('input[type=checkbox]');
+    const val = row.querySelector('.bulk-ctl');
+    chk.addEventListener('change', () => {
+      val.disabled = !chk.checked;
+      refreshBulkPreview();
+    });
+    val.addEventListener('input', refreshBulkPreview);
+    val.addEventListener('change', refreshBulkPreview);
+    box.appendChild(row);
+  }
+  document.getElementById('bulk-scope').value = 'all';
+  refreshBulkPreview();
+  document.getElementById('bulk-edit-modal')?.classList.remove('hidden');
+}
+
+function closeBulkEditModal() {
+  document.getElementById('bulk-edit-modal')?.classList.add('hidden');
+}
+
+function refreshBulkPreview() {
+  clearTimeout(bulkPreviewTimer);
+  bulkPreviewTimer = setTimeout(async () => {
+    const summary = document.getElementById('bulk-summary');
+    const applyBtn = document.getElementById('btn-bulk-apply');
+    const patch = collectBulkPatch();
+    if (!Object.keys(patch).length) {
+      summary.className = 'sk-status-box';
+      summary.textContent = 'Select at least one setting.';
+      applyBtn.disabled = true;
+      return;
+    }
+    const res = await window.mobaApi.sessions.bulkEdit(patch, {
+      scope: document.getElementById('bulk-scope').value,
+      dryRun: true
+    });
+    if (!res?.ok) return;
+    summary.className = `sk-status-box ${res.changed ? 'ok' : ''}`;
+    summary.textContent = `${res.changed} of ${res.matched} matching session${res.matched === 1 ? '' : 's'} will be changed (${res.total} saved in total).`;
+    applyBtn.disabled = res.changed === 0;
+  }, 120);
+}
+
+async function applyBulkEdit() {
+  const patch = collectBulkPatch();
+  if (!Object.keys(patch).length) return;
+  const scope = document.getElementById('bulk-scope').value;
+  const preview = await window.mobaApi.sessions.bulkEdit(patch, { scope, dryRun: true });
+  if (!preview?.changed) return;
+  if (!window.confirm(`Change ${Object.keys(patch).length} setting(s) on ${preview.changed} session(s)?`)) return;
+  const res = await window.mobaApi.sessions.bulkEdit(patch, { scope });
+  if (res?.ok) {
+    if (res.sessions) state.sessions = res.sessions;
+    renderSessions();
+    closeBulkEditModal();
+    els.statusText.textContent = `Bulk edit: updated ${res.changed} of ${res.matched} sessions.`;
   }
 }
 
