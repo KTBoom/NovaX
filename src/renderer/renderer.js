@@ -43,6 +43,8 @@ const state = {
   copiedSessionName: null,
   splitMode: 'single', // 'single' | 'v2' | 'h2' | 'quad'
   multiExec: false,
+  multiExecSyncScroll: false,
+  multiExecExcludedIds: new Set(),
   sftpPath: '.',
   sftpEntries: [],
   sftpMode: 'local',
@@ -62,6 +64,9 @@ const els = {
   sessionTree: document.getElementById('session-tree'),
   welcomeView: document.getElementById('welcome-view'),
   welcomeSessionList: document.getElementById('welcome-session-list'),
+  multiExecBanner: document.getElementById('multiexec-banner'),
+  multiExecBannerText: document.getElementById('multiexec-banner-text'),
+  multiExecGrid: document.getElementById('multiexec-grid'),
   terminalStage: document.getElementById('terminal-stage'),
   panes: [
     { root: document.getElementById('pane-1'), title: document.getElementById('pane-title-1'), body: document.getElementById('pane-body-1') },
@@ -603,6 +608,10 @@ function renderTabs() {
 
 // Item 3 (1): 4-Way Split Mode Layout Engine
 function setSplitMode(mode) {
+  if (state.multiExec) {
+    state.multiExec = false;
+    document.getElementById('btn-multi-exec')?.classList.remove('active');
+  }
   state.splitMode = mode;
   els.splitPopover.classList.add('hidden');
   document.querySelectorAll('.split-opt').forEach((btn) => {
@@ -628,6 +637,200 @@ function shouldShowSftpTab(tab) {
   return tab.browserType !== 'none';
 }
 
+function getMultiExecEligibleTabs() {
+  return state.tabs.filter((t) => t.protocol !== 'sftp');
+}
+
+function getMultiExecIncludedTabs() {
+  return getMultiExecEligibleTabs().filter((t) => !state.multiExecExcludedIds.has(t.id));
+}
+
+function updateMultiExecBannerLabel() {
+  if (!els.multiExecBannerText) return;
+  const w = window.innerWidth || 1200;
+  if (w >= 1120) {
+    els.multiExecBannerText.textContent = 'Multi-execution mode: commands are typed to all terminals (use Ctrl+Shift+Insert to paste)';
+  } else if (w >= 860) {
+    els.multiExecBannerText.textContent = 'Multi-execution mode: commands are typed to all terminals';
+  } else {
+    els.multiExecBannerText.textContent = 'Multi-execution mode';
+  }
+}
+
+function showMultiExecContextMenu(clientX, clientY) {
+  const eligible = getMultiExecEligibleTabs();
+  showContextMenu(clientX, clientY, [
+    {
+      icon: '<span style="color:#4ade80">&#10004;</span>',
+      label: 'Activate all',
+      onClick: () => {
+        state.multiExecExcludedIds.clear();
+        renderMultiExecGrid();
+      }
+    },
+    {
+      icon: '<span style="color:#f87171">&#10006;</span>',
+      label: 'Activate none',
+      onClick: () => {
+        eligible.forEach((t) => state.multiExecExcludedIds.add(t.id));
+        renderMultiExecGrid();
+      }
+    },
+    {
+      icon: '<span style="color:#38bdf8">&#8644;</span>',
+      label: 'Invert selection',
+      onClick: () => {
+        for (const t of eligible) {
+          if (state.multiExecExcludedIds.has(t.id)) state.multiExecExcludedIds.delete(t.id);
+          else state.multiExecExcludedIds.add(t.id);
+        }
+        renderMultiExecGrid();
+      }
+    },
+    { sep: true },
+    {
+      icon: state.multiExecSyncScroll ? '<span style="color:#4ade80">&#10004;</span>' : '',
+      label: 'Synchronize mouse wheel scrolling',
+      onClick: () => {
+        state.multiExecSyncScroll = !state.multiExecSyncScroll;
+      }
+    }
+  ]);
+}
+
+async function pasteToMultiExec(sourceTabId = null) {
+  try {
+    const clipText = await navigator.clipboard.readText();
+    if (!clipText) return;
+    if (state.settings?.pasteWarnMultiline !== false && /\r|\n/.test(clipText)) {
+      const lineCount = clipText.split(/\r?\n/).length;
+      if (!window.confirm(`Clipboard contains multiple lines (${lineCount} lines).\nAre you sure you want to paste into the terminal?`)) {
+        return;
+      }
+    }
+    const targets = state.multiExec && (!sourceTabId || !state.multiExecExcludedIds.has(sourceTabId))
+      ? getMultiExecIncludedTabs()
+      : (sourceTabId ? [getTab(sourceTabId)].filter(Boolean) : []);
+    for (const t of targets) {
+      if (t.pendingPrompt) {
+        for (const ch of clipText) {
+          if (ch >= ' ') {
+            t.pendingPrompt.buffer += ch;
+            if (t.pendingPrompt.stage === 'username') t.term.write(ch);
+          }
+        }
+      } else {
+        window.mobaApi.term.write(t.id, clipText);
+      }
+    }
+  } catch {}
+}
+
+function renderMultiExecGrid() {
+  if (!els.multiExecGrid) return;
+  const eligible = getMultiExecEligibleTabs();
+  els.multiExecGrid.innerHTML = '';
+  if (eligible.length === 0) return;
+
+  const cols = eligible.length <= 2 ? eligible.length : Math.ceil(Math.sqrt(eligible.length));
+  const rows = Math.ceil(eligible.length / cols);
+  els.multiExecGrid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  els.multiExecGrid.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
+
+  eligible.forEach((tab) => {
+    const isExcluded = state.multiExecExcludedIds.has(tab.id);
+    const cell = document.createElement('div');
+    cell.className = `multiexec-cell ${tab.id === state.activeTabId ? 'active-cell' : ''} ${isExcluded ? 'excluded' : ''}`;
+    cell.dataset.tabId = tab.id;
+
+    const body = document.createElement('div');
+    body.className = 'multiexec-cell-body';
+    const bg = tab.term?.options?.theme?.background || '#0c0c0c';
+    body.style.backgroundColor = bg;
+    cell.style.backgroundColor = bg;
+    body.appendChild(tab.hostEl);
+    tab.hostEl.classList.remove('hidden');
+
+    body.addEventListener('mousedown', () => {
+      if (state.activeTabId !== tab.id) {
+        state.activeTabId = tab.id;
+        els.multiExecGrid.querySelectorAll('.multiexec-cell').forEach((c) => {
+          c.classList.toggle('active-cell', c.dataset.tabId === tab.id);
+        });
+        renderTabs();
+        updateStatusBar();
+        pollRemoteMonitor();
+      }
+    });
+
+    body.addEventListener('wheel', (e) => {
+      if (!state.multiExec || !state.multiExecSyncScroll) return;
+      if (state.multiExecExcludedIds.has(tab.id)) return;
+      const lines = Math.sign(e.deltaY) * 3;
+      if (!lines) return;
+      for (const other of getMultiExecIncludedTabs()) {
+        if (other.id !== tab.id) {
+          try { other.term.scrollLines(lines); } catch {}
+        }
+      }
+    }, { passive: true });
+
+    const bar = document.createElement('div');
+    bar.className = 'multiexec-exclude-bar';
+    const label = document.createElement('label');
+    label.className = 'multiexec-exclude-label';
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.className = 'multiexec-exclude-chk';
+    chk.checked = isExcluded;
+    const txt = document.createElement('span');
+    txt.textContent = `Exclude "${tab.title}" from MultiExec mode`;
+    txt.title = `Exclude "${tab.title}" from MultiExec mode`;
+    chk.addEventListener('change', () => {
+      if (chk.checked) state.multiExecExcludedIds.add(tab.id);
+      else state.multiExecExcludedIds.delete(tab.id);
+      cell.classList.toggle('excluded', chk.checked);
+    });
+    label.appendChild(chk);
+    label.appendChild(txt);
+    bar.appendChild(label);
+    bar.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showMultiExecContextMenu(e.clientX, e.clientY);
+    });
+
+    cell.appendChild(body);
+    cell.appendChild(bar);
+    els.multiExecGrid.appendChild(cell);
+  });
+
+  updateMultiExecBannerLabel();
+}
+
+function enterMultiExecMode() {
+  const eligible = getMultiExecEligibleTabs();
+  if (eligible.length < 2) {
+    window.alert(
+      'Multi-execution mode allows you to run a single command on all opened terminals.\n'
+      + 'Using this feature with less than 2 terminals opened is useless:\n'
+      + 'you should try to open several terminals before clicking on this option.'
+    );
+    return;
+  }
+  state.multiExec = true;
+  document.getElementById('btn-multi-exec')?.classList.add('active');
+  const activeTab = getTab(state.activeTabId);
+  const targetId = (activeTab && activeTab.protocol !== 'sftp') ? activeTab.id : eligible[0].id;
+  activateTab(targetId);
+}
+
+function exitMultiExecMode() {
+  state.multiExec = false;
+  document.getElementById('btn-multi-exec')?.classList.remove('active');
+  activateTab(state.activeTabId);
+}
+
 function activateTab(tabId) {
   if (state.tabs.length === 0) {
     state.homeTabOpen = true;
@@ -638,11 +841,17 @@ function activateTab(tabId) {
     state.activeTabId = getTab(tabId) ? tabId : (state.homeTabOpen ? HOME_TAB_ID : state.tabs[0].id);
   }
   const isHome = state.activeTabId === HOME_TAB_ID;
+  const eligibleMulti = getMultiExecEligibleTabs();
+  if (state.multiExec && eligibleMulti.length < 2) {
+    state.multiExec = false;
+    document.getElementById('btn-multi-exec')?.classList.remove('active');
+  }
+  const showMultiExec = state.multiExec && !isHome && getTab(state.activeTabId)?.protocol !== 'sftp';
 
   els.welcomeView.classList.toggle('hidden', !isHome);
-  els.terminalStage.classList.toggle('hidden', isHome);
-
-  els.terminalStage.className = `terminal-stage mode-${state.splitMode} ${isHome ? 'hidden' : ''}`;
+  els.multiExecBanner?.classList.toggle('hidden', !showMultiExec);
+  els.multiExecGrid?.classList.toggle('hidden', !showMultiExec);
+  els.terminalStage.className = `terminal-stage mode-${state.splitMode} ${(isHome || showMultiExec) ? 'hidden' : ''}`;
 
   for (const tab of state.tabs) {
     tab.hostEl.classList.add('hidden');
@@ -651,7 +860,10 @@ function activateTab(tabId) {
     pane.root.classList.add('hidden');
   }
 
-  if (!isHome) {
+  if (showMultiExec) {
+    renderMultiExecGrid();
+  } else if (!isHome) {
+    if (els.multiExecGrid) els.multiExecGrid.innerHTML = '';
     const paneCount = state.splitMode === 'quad' ? 4 : state.splitMode === 'single' ? 1 : 2;
     const activeTabObj = getTab(state.activeTabId);
     const otherTabs = state.tabs.filter((t) => t.id !== state.activeTabId);
@@ -723,6 +935,7 @@ function closeTab(tabId) {
     }
   }
   const [removed] = state.tabs.splice(idx, 1);
+  state.multiExecExcludedIds.delete(tabId);
   window.mobaApi.term.close(tabId);
   removed.term.dispose();
   removed.hostEl.remove();
@@ -1002,7 +1215,7 @@ function createTerminalTab(session, skipActivate = false) {
   term.attachCustomKeyEventHandler((e) => {
     if (e.ctrlKey && !e.altKey) {
       const k = e.key.toLowerCase();
-      if (e.key === 'Tab' || (!e.shiftKey && (k === 'w' || k === 't' || k === 'f' || k === 'b'))) {
+      if (e.key === 'Tab' || (e.shiftKey && e.key === 'Insert') || (!e.shiftKey && (k === 'w' || k === 't' || k === 'f' || k === 'b'))) {
         return false;
       }
     }
@@ -1220,8 +1433,8 @@ function createTerminalTab(session, skipActivate = false) {
     }
 
     const outData = (state.settings?.backspaceCtrlH && data === '\x7f') ? '\x08' : data;
-    if (state.multiExec) {
-      for (const t of state.tabs) {
+    if (state.multiExec && !state.multiExecExcludedIds.has(tabId)) {
+      for (const t of getMultiExecIncludedTabs()) {
         window.mobaApi.term.write(t.id, outData);
       }
     } else {
@@ -1232,32 +1445,7 @@ function createTerminalTab(session, skipActivate = false) {
   hostEl.addEventListener('contextmenu', async (e) => {
     if (state.settings?.pasteRightClick === false || e.ctrlKey || e.shiftKey) return;
     e.preventDefault();
-    try {
-      const clipText = await navigator.clipboard.readText();
-      if (!clipText) return;
-      if (state.settings?.pasteWarnMultiline !== false && /\r|\n/.test(clipText)) {
-        const lineCount = clipText.split(/\r?\n/).length;
-        if (!window.confirm(`Clipboard contains multiple lines (${lineCount} lines).\nAre you sure you want to paste into the terminal?`)) {
-          return;
-        }
-      }
-      if (tab.pendingPrompt) {
-        for (const ch of clipText) {
-          if (ch >= ' ') {
-            tab.pendingPrompt.buffer += ch;
-            if (tab.pendingPrompt.stage === 'username') term.write(ch);
-          }
-        }
-        return;
-      }
-      if (state.multiExec) {
-        for (const t of state.tabs) {
-          window.mobaApi.term.write(t.id, clipText);
-        }
-      } else {
-        window.mobaApi.term.write(tabId, clipText);
-      }
-    } catch {}
+    await pasteToMultiExec(tabId);
   });
 
   state.tabs.push(tab);
@@ -4403,10 +4591,15 @@ function setupEvents() {
     btn.addEventListener('click', () => setSplitMode(btn.dataset.splitMode));
   });
 
-  document.getElementById('btn-multi-exec').addEventListener('click', (e) => {
-    state.multiExec = !state.multiExec;
-    e.currentTarget.classList.toggle('active', state.multiExec);
-    updateStatusBar();
+  document.getElementById('btn-multi-exec').addEventListener('click', () => {
+    if (state.multiExec) exitMultiExecMode();
+    else enterMultiExecMode();
+  });
+  document.getElementById('btn-multiexec-exit')?.addEventListener('click', exitMultiExecMode);
+  document.getElementById('btn-multiexec-paste')?.addEventListener('click', () => pasteToMultiExec(null));
+  els.multiExecBanner?.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    showMultiExecContextMenu(e.clientX, e.clientY);
   });
 
   const btnFind = document.getElementById('btn-find');
@@ -4756,12 +4949,19 @@ function setupEvents() {
     fitAllVisible();
   });
   window.addEventListener('mouseup', () => { resizing = false; });
-  window.addEventListener('resize', fitAllVisible);
+  window.addEventListener('resize', () => {
+    updateMultiExecBannerLabel();
+    fitAllVisible();
+  });
 
   window.addEventListener('keydown', (e) => {
     if (!e.ctrlKey || e.altKey) return;
     const key = e.key.toLowerCase();
-    if (e.key === 'Tab') {
+    if (e.shiftKey && e.key === 'Insert' && state.multiExec) {
+      e.preventDefault();
+      e.stopPropagation();
+      pasteToMultiExec(state.activeTabId);
+    } else if (e.key === 'Tab') {
       e.preventDefault();
       e.stopPropagation();
       cycleActiveTab(e.shiftKey ? -1 : 1);

@@ -298,6 +298,24 @@
           </div>
         </div>
 
+        <!-- Authentic MobaXterm Multi-Execution Banner & Dynamic Grid -->
+        <div id="multiexec-banner" class="multiexec-banner hidden">
+          <div class="multiexec-banner-left">
+            <span class="multiexec-banner-ico" aria-hidden="true">
+              <svg viewBox="0 0 32 32" width="22" height="22">
+                <path d="M16 27V15M16 15L8 7M16 15l8-8" stroke="#818cf8" stroke-width="3.2" stroke-linecap="round"/>
+                <polygon points="6,5 12,5 6,11" fill="#a5b4fc"/>
+                <polygon points="26,5 20,5 26,11" fill="#a5b4fc"/>
+              </svg>
+            </span>
+            <span id="multiexec-banner-text" class="multiexec-banner-text">Multi-execution mode: commands are typed to all terminals (use Ctrl+Shift+Insert to paste)</span>
+          </div>
+          <div class="multiexec-banner-actions">
+            <button type="button" id="btn-multiexec-paste" class="moba-btn multiexec-action-btn" title="Paste to all terminals">&#128203; Multi-paste</button>
+            <button type="button" id="btn-multiexec-exit" class="moba-btn multiexec-exit-btn">&#10006; Exit multi-execution mode</button>
+          </div>
+        </div>
+
         <!-- Item 3 (1): 4-Pane Terminal Stage (Single / 2-Vertical / 2-Horizontal / 4-Quad Grid) -->
         <div id="terminal-stage" class="terminal-stage mode-single hidden">
           <div id="pane-1" class="terminal-pane">
@@ -317,6 +335,8 @@
             <div id="pane-body-4" class="pane-body"></div>
           </div>
         </div>
+
+        <div id="multiexec-grid" class="multiexec-grid hidden"></div>
 
         <!-- Authentic PanRemoteMonitoring Bar -->
         <div id="remote-monitor-bar" class="remote-monitor-bar">
