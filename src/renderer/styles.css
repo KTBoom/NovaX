@@ -5714,3 +5714,53 @@ html, body {
 .bulk-row .bulk-ctl { width: 190px; }
 .bulk-row .bulk-ctl:disabled { opacity: 0.45; }
 .bulk-note { font-size: 10.5px; color: #64748b; }
+
+/* ===== NovaX Configuration (sidebar layout) ===== */
+#settings-modal .cfg-modal { width: 880px; max-width: 96vw; overflow: hidden; }
+#settings-modal .cfg-form { display: flex; flex-direction: column; padding: 0; gap: 0; overflow: hidden; }
+.cfg-layout { display: flex; height: 500px; }
+.cfg-nav { width: 190px; flex-shrink: 0; background: #11131a; border-right: 1px solid #262a36; padding: 10px; display: flex; flex-direction: column; gap: 3px; }
+.cfg-search { width: 100%; background: #0d0f15; border: 1px solid #2d3240; border-radius: 6px; padding: 7px 9px; color: #e2e8f0; font-size: 12px; margin-bottom: 8px; outline: none; }
+.cfg-search:focus { border-color: #3b82f6; }
+.cfg-navbtn { display: flex; align-items: center; gap: 9px; text-align: left; background: transparent; border: 1px solid transparent; color: #94a3b8; padding: 8px 10px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.cfg-navbtn:hover { background: #1a1e28; color: #e2e8f0; }
+.cfg-navbtn.active { background: rgba(56,189,248,.12); border-color: rgba(56,189,248,.35); color: #7dd3fc; font-weight: 600; }
+.cfg-navbtn svg { width: 16px; height: 16px; flex-shrink: 0; }
+.cfg-content { flex: 1; min-width: 0; overflow-y: auto; padding: 14px 16px; }
+#settings-modal .cfg-panel { display: none; flex-direction: column; gap: 12px; padding: 0; background: transparent; border: none; min-height: 0; overflow: visible; }
+#settings-modal .cfg-panel.active, #settings-modal .cfg-panel.cfg-show { display: flex; }
+.cfg-card { background: #181b24; border: 1px solid #2b303d; border-radius: 9px; padding: 11px 14px; display: flex; flex-direction: column; }
+.cfg-card h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: .6px; text-transform: uppercase; color: #38bdf8; }
+.cfg-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid #232733; }
+.cfg-card h3 + .cfg-row { border-top: none; }
+.cfg-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cfg-t span { font-size: 13px; color: #e2e8f0; }
+.cfg-t small { font-size: 11.5px; color: #7c8aa0; line-height: 1.35; }
+.cfg-path { width: 300px; flex-shrink: 0; }
+.cfg-path input { min-width: 0; text-overflow: ellipsis; }
+.cfg-name { width: 200px; flex-shrink: 0; }
+.cfg-ctl { min-width: 220px; }
+.cfg-sw { position: relative; display: inline-block; width: 38px; height: 21px; flex-shrink: 0; cursor: pointer; }
+.cfg-sw input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; z-index: 1; }
+.cfg-sw-track { position: absolute; inset: 0; background: #2a2f3c; border-radius: 999px; transition: background .15s; }
+.cfg-sw-track::after { content: ""; position: absolute; top: 2.5px; left: 2.5px; width: 16px; height: 16px; border-radius: 50%; background: #cbd5e1; transition: left .15s; }
+.cfg-sw input:checked + .cfg-sw-track { background: #2563eb; }
+.cfg-sw input:checked + .cfg-sw-track::after { left: 19.5px; background: #fff; }
+.cfg-sw input:focus-visible + .cfg-sw-track { outline: 2px solid #38bdf8; outline-offset: 2px; }
+.cfg-linkcards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cfg-linkcard { display: flex; align-items: center; gap: 12px; background: #181b24; border: 1px solid #2b303d; border-radius: 9px; padding: 14px; cursor: pointer; text-align: left; color: #e2e8f0; }
+.cfg-linkcard:hover { border-color: #3b82f6; background: #1c2030; }
+.cfg-linkico { font-size: 22px; }
+.cfg-linkcard b { display: block; font-size: 13px; }
+.cfg-linkcard small { display: block; color: #7c8aa0; font-size: 11.5px; margin-top: 2px; }
+.cfg-secbar { display: flex; flex-direction: column; gap: 10px; }
+.cfg-status { padding: 10px 12px; border-radius: 9px; background: rgba(234,179,8,.1); border: 1px solid rgba(234,179,8,.4); color: #fde68a; }
+.cfg-secbtns { display: flex; gap: 8px; }
+.cfg-noresult { text-align: center; color: #7c8aa0; padding: 36px 0; }
+.cfg-noresult.hidden { display: none; }
+.cfg-hide { display: none !important; }
+.cfg-footer { display: flex; justify-content: space-between; align-items: center; padding: 11px 16px; border-top: 1px solid #262a36; background: #171a22; }
+.cfg-footer-hint { color: #7c8aa0; font-size: 11.5px; }
+.cfg-footer-btns { display: flex; gap: 8px; }
+#settings-modal .cfg-modal .moba-logname-tooltip { left: auto; right: 0; top: calc(100% + 6px); }
+#settings-modal .cfg-card .kh-list-wrap { max-height: 220px; }

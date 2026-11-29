@@ -2851,7 +2851,41 @@ function updateMasterStatusText() {
   }
 }
 
+function resetSettingsSearch() {
+  const q = document.getElementById('cfg-search');
+  if (q) q.value = '';
+  document.querySelectorAll('#settings-modal .cfg-hide').forEach((el) => el.classList.remove('cfg-hide'));
+  document.querySelectorAll('#settings-modal .cfg-panel').forEach((p) => p.classList.remove('cfg-show'));
+  document.getElementById('cfg-noresult')?.classList.add('hidden');
+}
+
+function filterSettings(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) {
+    resetSettingsSearch();
+    selectSettingsTab(state.settingsTab || 'general');
+    return;
+  }
+  let hits = 0;
+  document.querySelectorAll('#settings-modal .cfg-panel').forEach((panel) => {
+    panel.classList.add('cfg-show');
+    panel.querySelectorAll('.cfg-row').forEach((row) => {
+      const hit = `${row.dataset.k || ''} ${row.textContent}`.toLowerCase().includes(q);
+      row.classList.toggle('cfg-hide', !hit);
+      if (hit) hits += 1;
+    });
+    panel.querySelectorAll('.cfg-card').forEach((card) => {
+      card.classList.toggle('cfg-hide', !card.querySelector('.cfg-row:not(.cfg-hide)'));
+    });
+    panel.querySelectorAll('.cfg-linkcards, .cfg-secbar').forEach((el) => el.classList.add('cfg-hide'));
+  });
+  document.querySelectorAll('#settings-modal [data-settings-tab]').forEach((b) => b.classList.remove('active'));
+  document.getElementById('cfg-noresult')?.classList.toggle('hidden', hits > 0);
+}
+
 function selectSettingsTab(target = 'general') {
+  resetSettingsSearch();
+  state.settingsTab = target;
   document.querySelectorAll('#settings-modal [data-settings-tab]').forEach((b) => {
     b.classList.toggle('active', b.dataset.settingsTab === target);
   });
@@ -7233,6 +7267,14 @@ let bulkPreviewTimer = null;
 
 function initBulkEditHelpers() {
   document.getElementById('btn-bulk-close')?.addEventListener('click', closeBulkEditModal);
+  document.getElementById('btn-set-bulk-edit')?.addEventListener('click', openBulkEditModal);
+  document.getElementById('cfg-search')?.addEventListener('input', (e) => filterSettings(e.target.value));
+  document.getElementById('kh-filter')?.addEventListener('input', (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    document.querySelectorAll('#kh-tbody tr').forEach((tr) => {
+      tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+    });
+  });
   document.getElementById('btn-bulk-cancel')?.addEventListener('click', closeBulkEditModal);
   document.getElementById('bulk-edit-modal')?.addEventListener('click', (e) => {
     if (e.target?.id === 'bulk-edit-modal') closeBulkEditModal();
