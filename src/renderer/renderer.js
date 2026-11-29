@@ -3343,6 +3343,8 @@ function openSettingsModal() {
   const setTextEditor = document.getElementById('set-text-editor');
   const setShell = document.getElementById('set-default-shell');
   const setSyntax = document.getElementById('set-syntax-highlight');
+  const setScrollback = document.getElementById('set-scrollback');
+  if (setScrollback) setScrollback.value = Math.min(200000, Math.max(100, Number(s.scrollback) || 5000));
   const setPasteRight = document.getElementById('set-paste-rightclick');
   const setPasteWarn = document.getElementById('set-paste-warn-multiline');
   const setClosePrompt = document.getElementById('set-close-prompt');
@@ -4879,6 +4881,7 @@ function setupEvents() {
       cursorBlink: nextCursorType.startsWith('blinking_'),
       boldAsBright: state.stagedBoldAsBright !== undefined ? Boolean(state.stagedBoldAsBright) : (state.settings?.boldAsBright !== false),
       syntaxHighlight: document.getElementById('set-syntax-highlight')?.value || 'standard',
+      scrollback: Math.min(200000, Math.max(100, Math.round(Number(document.getElementById('set-scrollback')?.value) || 5000))),
       pasteRightClick: Boolean(document.getElementById('set-paste-rightclick')?.checked),
       pasteWarnMultiline: Boolean(document.getElementById('set-paste-warn-multiline')?.checked),
       closePrompt: Boolean(document.getElementById('set-close-prompt')?.checked),

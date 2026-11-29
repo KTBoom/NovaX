@@ -5733,13 +5733,13 @@ html, body {
 .cfg-card h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: .6px; text-transform: uppercase; color: #38bdf8; }
 .cfg-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid #232733; }
 .cfg-card h3 + .cfg-row { border-top: none; }
-.cfg-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cfg-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .cfg-t span { font-size: 13px; color: #e2e8f0; }
 .cfg-t small { font-size: 11.5px; color: #7c8aa0; line-height: 1.35; }
 .cfg-path { width: 300px; flex-shrink: 0; }
 .cfg-path input { min-width: 0; text-overflow: ellipsis; }
 .cfg-name { width: 200px; flex-shrink: 0; }
-.cfg-ctl { min-width: 220px; }
+.cfg-ctl { width: 240px; min-width: 240px; max-width: 240px; flex-shrink: 0; }
 .cfg-sw { position: relative; display: inline-block; width: 38px; height: 21px; flex-shrink: 0; cursor: pointer; }
 .cfg-sw input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; z-index: 1; }
 .cfg-sw-track { position: absolute; inset: 0; background: #2a2f3c; border-radius: 999px; transition: background .15s; }

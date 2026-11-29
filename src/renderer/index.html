@@ -1137,10 +1137,14 @@
                   </div>
                 </div>
               </div>
-              <div class="cfg-linkcards" style="grid-template-columns:1fr">
+              <div class="cfg-linkcards">
                 <button type="button" id="btn-set-open-creds" class="cfg-linkcard">
                   <span class="cfg-linkico" style="color:#f59e0b">&#128273;</span>
                   <span><b>Passwords &amp; credentials</b><small>Manage saved logins and the master password</small></span>
+                </button>
+                <button type="button" id="btn-set-bulk-edit" class="cfg-linkcard">
+                  <span class="cfg-linkico" style="color:#4ade80">&#9881;</span>
+                  <span><b>Bulk edit sessions</b><small>Change compression, colors, keepalive, scrollback and more</small></span>
                 </button>
               </div>
             </div>
@@ -1163,6 +1167,10 @@
                     <option value="sql">SQL syntax</option>
                     <option value="none">None</option>
                   </select>
+                </div>
+                <div class="cfg-row" data-k="scrollback lines buffer history">
+                  <div class="cfg-t"><span>Default scrollback lines</span><small>Maximum lines kept in terminal history (100 – 200,000)</small></div>
+                  <input id="set-scrollback" class="cfg-ctl" type="number" min="100" max="200000" step="100" value="5000" />
                 </div>
               </div>
 
@@ -1315,14 +1323,6 @@
                 <div class="cfg-row" data-k="remote monitoring cpu ram network disk">
                   <div class="cfg-t"><span>Remote monitoring bar</span><small>CPU, RAM, network and disk usage below each SSH session</small></div>
                   <label class="cfg-sw"><input id="set-ssh-remote-monitoring" type="checkbox" checked /><span class="cfg-sw-track"></span></label>
-                </div>
-              </div>
-
-              <div class="cfg-card">
-                <h3>Saved sessions</h3>
-                <div class="cfg-row" data-k="bulk edit sessions apply all">
-                  <div class="cfg-t"><span>Change settings on many sessions at once</span><small>Compression, colors, keepalive, scrollback and more</small></div>
-                  <button type="button" id="btn-set-bulk-edit" class="moba-btn primary">Bulk edit sessions...</button>
                 </div>
               </div>
             </div>
