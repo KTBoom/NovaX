@@ -5764,3 +5764,23 @@ html, body {
 .cfg-footer-btns { display: flex; gap: 8px; }
 #settings-modal .cfg-modal .moba-logname-tooltip { left: auto; right: 0; top: calc(100% + 6px); }
 #settings-modal .cfg-card .kh-list-wrap { max-height: 220px; }
+
+/* Configuration: keep inline picker rows compact */
+.cfg-path { align-items: center; }
+.cfg-path input { flex: 1; height: 30px; align-self: center; }
+.cfg-path .moba-btn, .cfg-path .mini-btn { flex-shrink: 0; white-space: nowrap; height: 30px; display: inline-flex; align-items: center; justify-content: center; }
+.cfg-path.cfg-wide { width: 380px; }
+
+.tools-opt-count { margin-left: auto; min-width: 18px; text-align: center; font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: rgba(34,197,94,.2); color: #4ade80; }
+.tools-opt-count.hidden { display: none; }
+
+/* Bulk edit sessions: clean row layout */
+.bulk-edit-modal { width: 640px; max-width: 96vw; }
+.bulk-edit-modal .ssh-keys-body { display: flex; flex-direction: column; gap: 10px; max-height: none; overflow: visible; }
+.bulk-edit-modal .bulk-fields { max-height: 52vh; overflow-y: auto; gap: 0; padding: 4px 14px; }
+.bulk-edit-modal .bulk-row { background: transparent; border: none; border-top: 1px solid #232733; border-radius: 0; padding: 9px 0; gap: 14px; justify-content: flex-start; }
+.bulk-edit-modal .bulk-row:first-child { border-top: none; }
+.bulk-edit-modal .bulk-row .cfg-t { flex: 1; cursor: pointer; }
+.bulk-edit-modal .bulk-row .bulk-ctl { width: 220px; flex-shrink: 0; margin: 0; }
+.bulk-edit-modal .form-row { flex-direction: column; align-items: stretch; gap: 5px; }
+.bulk-edit-modal .modal-footer { position: static; }

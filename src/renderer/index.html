@@ -79,23 +79,9 @@
           <span class="tool-label">MultiExec</span>
         </button>
 
-        <button id="btn-tunnels" class="tool-btn" title="SSH Tunneling (Local -L, Remote -R, Dynamic SOCKS5 -D Port Forwarding)">
-          <span class="tool-svg">
-            <svg viewBox="0 0 32 32" width="26" height="26">
-              <rect x="2.5" y="10" width="8.5" height="12" rx="2" fill="#1e293b" stroke="#38bdf8" stroke-width="1.8"/>
-              <rect x="21" y="10" width="8.5" height="12" rx="2" fill="#1e293b" stroke="#a78bfa" stroke-width="1.8"/>
-              <path d="M11 13.5h10M11 18.5h10" stroke="#22c55e" stroke-width="2" stroke-linecap="round"/>
-              <polygon points="19.5,11 23,13.5 19.5,16" fill="#22c55e"/>
-              <polygon points="12.5,16 9,18.5 12.5,21" fill="#38bdf8"/>
-            </svg>
-          </span>
-          <span class="tool-label">Tunneling</span>
-          <span id="tunnels-active-badge" class="tool-badge hidden">0</span>
-        </button>
-
         <!-- Tools dropdown: SSH Keys, Ping Monitor, DNS Lookup -->
         <div class="tool-dropdown-wrap">
-          <button id="btn-tools" class="tool-btn" title="Tools (SSH Keys, Ping Monitor, DNS Lookup)">
+          <button id="btn-tools" class="tool-btn" title="Tools (SSH Keys, Tunneling, Ping Monitor, DNS Lookup)">
             <span class="tool-svg">
               <svg viewBox="0 0 32 32" width="26" height="26">
                 <path d="M11 11V8.5C11 7.1 12.1 6 13.5 6h5C19.9 6 21 7.1 21 8.5V11" fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-linecap="round"/>
@@ -107,12 +93,18 @@
               </svg>
             </span>
             <span class="tool-label">Tools</span>
+            <span id="tunnels-active-badge" class="tool-badge hidden">0</span>
           </button>
 
           <div id="tools-popover" class="split-popover tools-popover hidden">
             <button type="button" class="split-opt tools-opt" data-tool="ssh-keys">
               <span class="split-ico">&#128273;</span>
               <span>SSH Keys (Generate &amp; Deploy)</span>
+            </button>
+            <button type="button" class="split-opt tools-opt" data-tool="tunnels">
+              <span class="split-ico">&#128279;</span>
+              <span>SSH Tunneling</span>
+              <span id="tools-tunnel-count" class="tools-opt-count hidden">0</span>
             </button>
             <button type="button" class="split-opt tools-opt" data-tool="ping">
               <span class="split-ico">&#128246;</span>
@@ -1145,14 +1137,10 @@
                   </div>
                 </div>
               </div>
-              <div class="cfg-linkcards">
+              <div class="cfg-linkcards" style="grid-template-columns:1fr">
                 <button type="button" id="btn-set-open-creds" class="cfg-linkcard">
                   <span class="cfg-linkico" style="color:#f59e0b">&#128273;</span>
                   <span><b>Passwords &amp; credentials</b><small>Manage saved logins and the master password</small></span>
-                </button>
-                <button type="button" id="btn-set-edit-presets" class="cfg-linkcard">
-                  <span class="cfg-linkico" style="color:#facc15">&#11088;</span>
-                  <span><b>Session presets</b><small>Default values for each new session</small></span>
                 </button>
               </div>
             </div>
@@ -1287,7 +1275,7 @@
                 <h3>Connection</h3>
                 <div class="cfg-row" data-k="default login username">
                   <div class="cfg-t"><span>Default login</span><small>Pre-filled username for SSH sessions that have none</small></div>
-                  <div class="inline-picker cfg-path">
+                  <div class="inline-picker cfg-path cfg-wide">
                     <input id="set-ssh-default-login" type="text" placeholder="&lt;Ask at login&gt;" />
                     <button type="button" id="btn-set-win-login" class="moba-btn" title="Use current Windows login username">Use Windows user</button>
                   </div>
@@ -1887,7 +1875,7 @@
           </select>
         </div>
         <div class="bulk-hint">Tick only the settings you want to change. Unticked settings are left as they are.</div>
-        <div id="bulk-fields" class="bulk-fields"></div>
+        <div id="bulk-fields" class="bulk-fields cfg-card"></div>
         <div id="bulk-summary" class="sk-status-box">Select at least one setting.</div>
         <div class="modal-footer" style="padding:8px 0 0;border-top:none">
           <div class="modal-btns">

@@ -5178,7 +5178,6 @@ function setupEvents() {
     if (state.multiExec) exitMultiExecMode();
     else enterMultiExecMode();
   });
-  document.getElementById('btn-tunnels')?.addEventListener('click', openTunnelsModal);
   document.getElementById('btn-ssh-keys-close')?.addEventListener('click', closeSshKeysModal);
   document.querySelectorAll('.ssh-keys-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchSshKeysTab(btn.dataset.skTab));
@@ -5881,7 +5880,8 @@ function escapeHtmlSafe(str) {
 
 function updateTunnelToolbarBadge() {
   const badge = document.getElementById('tunnels-active-badge');
-  const btn = document.getElementById('btn-tunnels');
+  const btn = document.getElementById('btn-tools');
+  const toolsCount = document.getElementById('tools-tunnel-count');
   const pill = document.getElementById('tunnels-summary-pill');
   const runningCount = state.tunnels.filter((t) => t.status === 'running').length;
   if (badge) {
@@ -5890,6 +5890,10 @@ function updateTunnelToolbarBadge() {
   }
   if (btn) {
     btn.classList.toggle('active', runningCount > 0);
+  }
+  if (toolsCount) {
+    toolsCount.textContent = String(runningCount);
+    toolsCount.classList.toggle('hidden', runningCount === 0);
   }
   if (pill) {
     pill.textContent = `${runningCount} Running • ${state.tunnels.length} Total`;
@@ -6821,6 +6825,7 @@ function initNetToolsHelpers() {
       toolsPop.classList.add('hidden');
       const tool = opt.dataset.tool;
       if (tool === 'ssh-keys') openSshKeysModal('keys');
+      else if (tool === 'tunnels') openTunnelsModal();
       else openNetToolsModal(tool);
     });
   });
@@ -7302,7 +7307,7 @@ function openBulkEditModal() {
   box.innerHTML = '';
   for (const f of BULK_FIELDS) {
     const row = document.createElement('div');
-    row.className = 'bulk-row';
+    row.className = 'cfg-row bulk-row';
     let ctl;
     if (f.type === 'number') {
       ctl = `<input id="bulk-val-${f.key}" class="bulk-ctl" type="number" min="${f.min}" max="${f.max}" value="${f.def}" disabled />`;
@@ -7314,12 +7319,11 @@ function openBulkEditModal() {
       ctl = `<select id="bulk-val-${f.key}" class="bulk-ctl" disabled>${opts.map(([v, l]) => `<option value="${escapeHtmlSafe(v)}"${v === sel ? ' selected' : ''}>${escapeHtmlSafe(l)}</option>`).join('')}</select>`;
     }
     row.innerHTML = `
-      <label class="bulk-check">
-        <input type="checkbox" id="bulk-chk-${f.key}" />
-        <span>${escapeHtmlSafe(f.label)}${f.note ? ` <span class="bulk-note">(${escapeHtmlSafe(f.note)})</span>` : ''}</span>
-      </label>
+      <label class="cfg-sw"><input type="checkbox" id="bulk-chk-${f.key}" /><span class="cfg-sw-track"></span></label>
+      <div class="cfg-t"><span>${escapeHtmlSafe(f.label)}</span>${f.note ? `<small>${escapeHtmlSafe(f.note)}</small>` : ''}</div>
       ${ctl}`;
     const chk = row.querySelector('input[type=checkbox]');
+    row.querySelector('.cfg-t').addEventListener('click', () => chk.click());
     const val = row.querySelector('.bulk-ctl');
     chk.addEventListener('change', () => {
       val.disabled = !chk.checked;
