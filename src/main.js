@@ -1512,7 +1512,52 @@ function buildSshConnectOpts(node, resolvedUsername, resolvedPassword) {
     tryKeyboard: true,
     hostVerifier: createSshHostVerifier(node.host, node.port),
     compress: node.compression !== undefined ? Boolean(node.compression) : Boolean(s.sshCompression),
-    keepaliveInterval: node.sshKeepalive !== false ? 60000 : 0
+    keepaliveInterval: node.sshKeepalive !== false ? 60000 : 0,
+    algorithms: {
+      kex: [
+        'curve25519-sha256',
+        'curve25519-sha256@libssh.org',
+        'ecdh-sha2-nistp256',
+        'ecdh-sha2-nistp384',
+        'ecdh-sha2-nistp521',
+        'diffie-hellman-group-exchange-sha256',
+        'diffie-hellman-group14-sha256',
+        'diffie-hellman-group16-sha512',
+        'diffie-hellman-group18-sha512',
+        'diffie-hellman-group14-sha1',
+        'diffie-hellman-group-exchange-sha1',
+        'diffie-hellman-group1-sha1'
+      ],
+      serverHostKey: [
+        'ssh-ed25519',
+        'ecdsa-sha2-nistp256',
+        'ecdsa-sha2-nistp384',
+        'ecdsa-sha2-nistp521',
+        'rsa-sha2-512',
+        'rsa-sha2-256',
+        'ssh-rsa'
+      ],
+      cipher: [
+        'aes128-gcm',
+        'aes128-gcm@openssh.com',
+        'aes256-gcm',
+        'aes256-gcm@openssh.com',
+        'aes128-ctr',
+        'aes192-ctr',
+        'aes256-ctr',
+        'aes256-cbc',
+        'aes192-cbc',
+        'aes128-cbc',
+        '3des-cbc'
+      ],
+      hmac: [
+        'hmac-sha2-256-etm@openssh.com',
+        'hmac-sha2-512-etm@openssh.com',
+        'hmac-sha2-256',
+        'hmac-sha2-512',
+        'hmac-sha1'
+      ]
+    }
   };
   const keyPath = resolvePortableFilePath(node.privateKeyPath);
   const pass = resolvedPassword !== undefined ? resolvedPassword : node.password;
