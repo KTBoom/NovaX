@@ -55,7 +55,7 @@ const state = {
   editorFilePath: null,
   cpuHistory: [10, 14, 12, 18, 15, 11, 13, 16, 12, 14, 15, 12],
   tabCounter: 1,
-  collapsedFolders: new Set()
+  expandedFolders: new Set() // folders are collapsed by default; expanded ones are remembered across restarts
 };
 
 const els = {
@@ -1799,7 +1799,8 @@ async function moveSessionToFolderFlow(session, targetFolder) {
   const res = await window.mobaApi.sessions.moveToFolder(session.id, folder);
   state.sessions = res.sessions;
   state.folders = res.folders;
-  state.collapsedFolders.delete(folder);
+  state.expandedFolders.add(folder);
+  persistExpandedFolders();
   renderSessions();
 }
 
@@ -1884,7 +1885,7 @@ function renderSessions() {
 
   const visibleSessionIds = [];
   const collectVisibleFromNode = (node) => {
-    if (state.collapsedFolders.has(node.fullPath)) return;
+    if (!state.expandedFolders.has(node.fullPath)) return;
     for (const childNode of node.subfolders.values()) {
       collectVisibleFromNode(childNode);
     }
@@ -2145,7 +2146,7 @@ function renderSessions() {
   const buildFolderGroupEl = (node) => {
     const folder = node.fullPath;
     const allItems = collectSubtreeSessions(node, []);
-    const isCollapsed = state.collapsedFolders.has(folder);
+    const isCollapsed = !state.expandedFolders.has(folder);
     const groupEl = document.createElement('div');
     groupEl.className = `folder-group ${isCollapsed ? 'collapsed' : ''}`;
     const chevronSvg = isCollapsed
@@ -2169,8 +2170,9 @@ function renderSessions() {
     });
 
     headerEl.addEventListener('click', () => {
-      if (state.collapsedFolders.has(folder)) state.collapsedFolders.delete(folder);
-      else state.collapsedFolders.add(folder);
+      if (state.expandedFolders.has(folder)) state.expandedFolders.delete(folder);
+      else state.expandedFolders.add(folder);
+      persistExpandedFolders();
       renderSessions();
     });
 
@@ -2212,7 +2214,8 @@ function renderSessions() {
             if (res?.ok) {
               state.sessions = res.sessions;
               if (res.folders) state.folders = res.folders;
-              state.collapsedFolders.delete(folder);
+              state.expandedFolders.add(folder);
+              persistExpandedFolders();
               renderSessions();
               els.statusText.textContent = `Imported ${res.importedCount} session(s) into "${folder}".`;
             }
@@ -2296,7 +2299,8 @@ function renderSessions() {
           state.sessions = res.sessions;
           state.folders = res.folders;
           if (res.folderIcons) state.folderIcons = res.folderIcons;
-          state.collapsedFolders.delete(folder);
+          state.expandedFolders.add(folder);
+          persistExpandedFolders();
           renderSessions();
         }
         return;
@@ -2315,7 +2319,8 @@ function renderSessions() {
       const res = await window.mobaApi.sessions.moveManyToFolder(ids, folder);
       state.sessions = res.sessions;
       state.folders = res.folders;
-      state.collapsedFolders.delete(folder);
+      state.expandedFolders.add(folder);
+      persistExpandedFolders();
       renderSessions();
     });
 
@@ -5522,13 +5527,16 @@ function setupEvents() {
       state.sessions = res.sessions;
       state.folders = res.folders;
       state.folderIcons = res.folderIcons || {};
-      if (oldName && oldName !== fullName && state.collapsedFolders.has(oldName)) {
-        state.collapsedFolders.delete(oldName);
-        state.collapsedFolders.add(fullName);
+      if (oldName && oldName !== fullName) {
+        if (state.expandedFolders.has(oldName)) {
+          state.expandedFolders.delete(oldName);
+          state.expandedFolders.add(fullName);
+        }
       } else if (!oldName) {
-        if (parent) state.collapsedFolders.delete(parent);
-        state.collapsedFolders.delete(fullName);
+        if (parent) state.expandedFolders.add(parent);
+        state.expandedFolders.add(fullName);
       }
+      persistExpandedFolders();
       renderSessions();
     }
     closeFolderModal();
@@ -7381,10 +7389,26 @@ async function applyBulkEdit() {
   }
 }
 
+let expandedFoldersSaveTimer = null;
+function persistExpandedFolders() {
+  clearTimeout(expandedFoldersSaveTimer);
+  expandedFoldersSaveTimer = setTimeout(async () => {
+    try {
+      const list = [...state.expandedFolders];
+      const same = Array.isArray(state.settings?.expandedFolders)
+        && state.settings.expandedFolders.length === list.length
+        && state.settings.expandedFolders.every((f) => state.expandedFolders.has(f));
+      if (same) return;
+      state.settings = await window.mobaApi.settings.save({ ...state.settings, expandedFolders: list });
+    } catch {}
+  }, 250);
+}
+
 async function init() {
   setupEvents();
   initSshKeysModalHelpers();
   state.settings = await window.mobaApi.settings.get();
+  state.expandedFolders = new Set(Array.isArray(state.settings?.expandedFolders) ? state.settings.expandedFolders : []);
   state.presets = await window.mobaApi.presets.get();
   applyGlobalUiSettings();
   state.credStatus = await window.mobaApi.credentials.status();
