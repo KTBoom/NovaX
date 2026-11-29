@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage, shell, net: electronNet } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -4191,62 +4191,52 @@ function startSshTunnel(tunnelConfig) {
     return { ok: true };
   });
 
-  ipcMain.handle('app:checkUpdate', () => {
+  ipcMain.handle('app:checkUpdate', async () => {
     const currentVersion = app.getVersion();
     const slug = resolveGithubRepoSlug();
     if (!slug) {
-      return Promise.resolve({ ok: false, currentVersion, error: 'GitHub repository is not configured in package.json.' });
+      return { ok: false, currentVersion, error: 'GitHub repository is not configured in package.json.' };
     }
-    return new Promise((resolve) => {
-      const req = https.get(
-        `https://api.github.com/repos/${slug}/releases/latest`,
-        {
-          headers: {
-            'User-Agent': `NovaX/${currentVersion}`,
-            Accept: 'application/vnd.github+json'
-          },
-          timeout: 6000
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const res = await electronNet.fetch(`https://api.github.com/repos/${slug}/releases/latest`, {
+        headers: {
+          'User-Agent': `NovaX/${currentVersion}`,
+          Accept: 'application/vnd.github+json'
         },
-        (res) => {
-          let body = '';
-          res.on('data', (chunk) => { body += chunk.toString('utf8'); });
-          res.on('end', () => {
-            if (res.statusCode === 404) {
-              return resolve({ ok: false, currentVersion, error: 'No releases published on GitHub yet.' });
-            }
-            if (res.statusCode !== 200) {
-              return resolve({ ok: false, currentVersion, error: `GitHub API returned status ${res.statusCode}` });
-            }
-            try {
-              const data = JSON.parse(body);
-              const latestVersion = String(data.tag_name || '').replace(/^v/i, '');
-              const hasUpdate = Boolean(latestVersion && compareSemver(latestVersion, currentVersion) > 0);
-              const exeAsset = Array.isArray(data.assets)
-                ? data.assets.find((a) => String(a.name || '').toLowerCase().endsWith('.exe'))
-                : null;
-              resolve({
-                ok: true,
-                currentVersion,
-                latestVersion: latestVersion || currentVersion,
-                hasUpdate,
-                releaseName: data.name || `v${latestVersion}`,
-                releaseUrl: data.html_url || `https://github.com/${slug}/releases`,
-                downloadUrl: exeAsset?.browser_download_url || data.html_url || `https://github.com/${slug}/releases`
-              });
-            } catch (err) {
-              resolve({ ok: false, currentVersion, error: err.message });
-            }
-          });
-        }
-      );
-      req.on('timeout', () => {
-        req.destroy();
-        resolve({ ok: false, currentVersion, error: 'Connection timed out.' });
+        signal: ctrl.signal
       });
-      req.on('error', (err) => {
-        resolve({ ok: false, currentVersion, error: err.message });
-      });
-    });
+      if (res.status === 404) {
+        return { ok: false, currentVersion, error: 'No releases published on GitHub yet.' };
+      }
+      if (!res.ok) {
+        return { ok: false, currentVersion, error: `GitHub API returned status ${res.status}` };
+      }
+      const data = await res.json();
+      const latestVersion = String(data.tag_name || '').replace(/^v/i, '');
+      const hasUpdate = Boolean(latestVersion && compareSemver(latestVersion, currentVersion) > 0);
+      const exeAsset = Array.isArray(data.assets)
+        ? data.assets.find((a) => String(a.name || '').toLowerCase().endsWith('.exe'))
+        : null;
+      return {
+        ok: true,
+        currentVersion,
+        latestVersion: latestVersion || currentVersion,
+        hasUpdate,
+        releaseName: data.name || `v${latestVersion}`,
+        releaseUrl: data.html_url || `https://github.com/${slug}/releases`,
+        downloadUrl: exeAsset?.browser_download_url || data.html_url || `https://github.com/${slug}/releases`
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        currentVersion,
+        error: err?.name === 'AbortError' ? 'Connection timed out.' : (err?.message || 'Update check failed.')
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   ipcMain.handle('sshKeys:deploy', async (_event, payload = {}) => {
