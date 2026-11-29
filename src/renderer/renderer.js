@@ -2025,6 +2025,11 @@ function renderSessions() {
               targets.forEach((sess, idx) => createTerminalTab(sess, idx < targets.length - 1));
             }
           },
+          {
+            icon: '<span style="color:#4ade80">&#9881;</span>',
+            label: `Bulk edit these ${count} sessions...`,
+            onClick: () => openBulkEditModal({ sessionIds: targets.map((x) => x.id) })
+          },
           { sep: true },
           {
             icon: '<span style="color:#f87171">&#128465;</span>',
@@ -2242,6 +2247,12 @@ function renderSessions() {
               createTerminalTab(sess, idx < allItems.length - 1);
             });
           }
+        },
+        {
+          icon: '<span style="color:#4ade80">&#9881;</span>',
+          label: 'Bulk edit sessions in this folder...',
+          disabled: allItems.length === 0,
+          onClick: () => openBulkEditModal({ folder })
         },
         { sep: true },
         {
@@ -7270,6 +7281,7 @@ async function deploySshKeyFromModal() {
 
 // Bulk edit sessions
 const BULK_FIELDS = [
+  { key: 'icon', label: 'Session icon', type: 'icon', def: '', note: 'Change icon for all target sessions' },
   { key: 'compression', label: 'Compression', type: 'bool', def: false, note: 'SSH / Telnet / SFTP' },
   { key: 'sshKeepalive', label: 'SSH keepalive', type: 'bool', def: true, note: 'SSH / Telnet / SFTP' },
   { key: 'followFolder', label: 'Follow terminal folder', type: 'bool', def: true, note: 'SSH / Telnet / SFTP' },
@@ -7280,17 +7292,10 @@ const BULK_FIELDS = [
   { key: 'cursorBlink', label: 'Cursor blink', type: 'bool', def: false }
 ];
 let bulkPreviewTimer = null;
+let bulkContextTarget = { sessionIds: null, folder: '' };
 
 function initBulkEditHelpers() {
   document.getElementById('btn-bulk-close')?.addEventListener('click', closeBulkEditModal);
-  document.getElementById('btn-set-bulk-edit')?.addEventListener('click', openBulkEditModal);
-  document.getElementById('cfg-search')?.addEventListener('input', (e) => filterSettings(e.target.value));
-  document.getElementById('kh-filter')?.addEventListener('input', (e) => {
-    const q = e.target.value.trim().toLowerCase();
-    document.querySelectorAll('#kh-tbody tr').forEach((tr) => {
-      tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? '' : 'none';
-    });
-  });
   document.getElementById('btn-bulk-cancel')?.addEventListener('click', closeBulkEditModal);
   document.getElementById('bulk-edit-modal')?.addEventListener('click', (e) => {
     if (e.target?.id === 'bulk-edit-modal') closeBulkEditModal();
@@ -7299,10 +7304,25 @@ function initBulkEditHelpers() {
   document.getElementById('btn-bulk-apply')?.addEventListener('click', applyBulkEdit);
 }
 
+function getBulkScopeOpts(dryRun = false) {
+  const scope = document.getElementById('bulk-scope')?.value || 'all';
+  const opts = { scope, dryRun };
+  if (scope === '__selection__' && Array.isArray(bulkContextTarget.sessionIds)) {
+    opts.sessionIds = bulkContextTarget.sessionIds;
+  } else if (scope === '__folder__' && bulkContextTarget.folder) {
+    opts.folder = bulkContextTarget.folder;
+  }
+  return opts;
+}
+
 function collectBulkPatch() {
   const patch = {};
   for (const f of BULK_FIELDS) {
     if (!document.getElementById(`bulk-chk-${f.key}`)?.checked) continue;
+    if (f.type === 'icon') {
+      patch[f.key] = document.getElementById('bulk-val-icon')?.dataset.iconVal || '';
+      continue;
+    }
     const ctl = document.getElementById(`bulk-val-${f.key}`);
     if (!ctl) continue;
     if (f.type === 'bool') patch[f.key] = ctl.value === 'on';
@@ -7312,15 +7332,43 @@ function collectBulkPatch() {
   return patch;
 }
 
-function openBulkEditModal() {
+function openBulkEditModal(target = {}) {
   const box = document.getElementById('bulk-fields');
-  if (!box) return;
+  const scopeSel = document.getElementById('bulk-scope');
+  if (!box || !scopeSel) return;
+
+  bulkContextTarget = {
+    sessionIds: Array.isArray(target?.sessionIds) && target.sessionIds.length ? target.sessionIds : null,
+    folder: typeof target?.folder === 'string' ? target.folder.trim() : ''
+  };
+
+  scopeSel.querySelectorAll('option[data-dynamic="1"]').forEach((o) => o.remove());
+  if (bulkContextTarget.sessionIds) {
+    const opt = document.createElement('option');
+    opt.value = '__selection__';
+    opt.dataset.dynamic = '1';
+    opt.textContent = `Selected sessions (${bulkContextTarget.sessionIds.length})`;
+    scopeSel.prepend(opt);
+    scopeSel.value = '__selection__';
+  } else if (bulkContextTarget.folder) {
+    const opt = document.createElement('option');
+    opt.value = '__folder__';
+    opt.dataset.dynamic = '1';
+    opt.textContent = `Folder: "${bulkContextTarget.folder}" (including subfolders)`;
+    scopeSel.prepend(opt);
+    scopeSel.value = '__folder__';
+  } else {
+    scopeSel.value = 'all';
+  }
+
   box.innerHTML = '';
   for (const f of BULK_FIELDS) {
     const row = document.createElement('div');
     row.className = 'cfg-row bulk-row';
     let ctl;
-    if (f.type === 'number') {
+    if (f.type === 'icon') {
+      ctl = `<div class="bulk-ctl bulk-icon-ctl"><button type="button" id="bulk-val-icon" class="moba-btn bulk-icon-btn" data-icon-val="" disabled><span class="bulk-icon-prev">${renderSessionIconHtml({ type: 'ssh', icon: '' })}</span><span>Choose icon...</span></button></div>`;
+    } else if (f.type === 'number') {
       ctl = `<input id="bulk-val-${f.key}" class="bulk-ctl" type="number" min="${f.min}" max="${f.max}" value="${f.def}" disabled />`;
     } else {
       const opts = f.type === 'bool'
@@ -7335,16 +7383,27 @@ function openBulkEditModal() {
       ${ctl}`;
     const chk = row.querySelector('input[type=checkbox]');
     row.querySelector('.cfg-t').addEventListener('click', () => chk.click());
-    const val = row.querySelector('.bulk-ctl');
+    const val = row.querySelector(`#bulk-val-${f.key}`);
     chk.addEventListener('change', () => {
-      val.disabled = !chk.checked;
+      if (val) val.disabled = !chk.checked;
       refreshBulkPreview();
     });
-    val.addEventListener('input', refreshBulkPreview);
-    val.addEventListener('change', refreshBulkPreview);
+    if (f.type === 'icon') {
+      val?.addEventListener('click', () => {
+        const cur = val.dataset.iconVal || '';
+        openIconPickerModal(cur, (picked) => {
+          val.dataset.iconVal = picked || '';
+          const prev = val.querySelector('.bulk-icon-prev');
+          if (prev) prev.innerHTML = renderSessionIconHtml({ type: 'ssh', icon: picked || '' });
+          refreshBulkPreview();
+        }, false);
+      });
+    } else {
+      val?.addEventListener('input', refreshBulkPreview);
+      val?.addEventListener('change', refreshBulkPreview);
+    }
     box.appendChild(row);
   }
-  document.getElementById('bulk-scope').value = 'all';
   refreshBulkPreview();
   document.getElementById('bulk-edit-modal')?.classList.remove('hidden');
 }
@@ -7365,10 +7424,7 @@ function refreshBulkPreview() {
       applyBtn.disabled = true;
       return;
     }
-    const res = await window.mobaApi.sessions.bulkEdit(patch, {
-      scope: document.getElementById('bulk-scope').value,
-      dryRun: true
-    });
+    const res = await window.mobaApi.sessions.bulkEdit(patch, getBulkScopeOpts(true));
     if (!res?.ok) return;
     summary.className = `sk-status-box ${res.changed ? 'ok' : ''}`;
     summary.textContent = `${res.changed} of ${res.matched} matching session${res.matched === 1 ? '' : 's'} will be changed (${res.total} saved in total).`;
@@ -7379,11 +7435,10 @@ function refreshBulkPreview() {
 async function applyBulkEdit() {
   const patch = collectBulkPatch();
   if (!Object.keys(patch).length) return;
-  const scope = document.getElementById('bulk-scope').value;
-  const preview = await window.mobaApi.sessions.bulkEdit(patch, { scope, dryRun: true });
+  const preview = await window.mobaApi.sessions.bulkEdit(patch, getBulkScopeOpts(true));
   if (!preview?.changed) return;
   if (!window.confirm(`Change ${Object.keys(patch).length} setting(s) on ${preview.changed} session(s)?`)) return;
-  const res = await window.mobaApi.sessions.bulkEdit(patch, { scope });
+  const res = await window.mobaApi.sessions.bulkEdit(patch, getBulkScopeOpts(false));
   if (res?.ok) {
     if (res.sessions) state.sessions = res.sessions;
     renderSessions();
@@ -7391,7 +7446,6 @@ async function applyBulkEdit() {
     els.statusText.textContent = `Bulk edit: updated ${res.changed} of ${res.matched} sessions.`;
   }
 }
-
 let expandedFoldersSaveTimer = null;
 function persistExpandedFolders() {
   clearTimeout(expandedFoldersSaveTimer);

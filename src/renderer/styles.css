@@ -5784,3 +5784,9 @@ html, body {
 .bulk-edit-modal .bulk-row .bulk-ctl { width: 220px; flex-shrink: 0; margin: 0; }
 .bulk-edit-modal .form-row { flex-direction: column; align-items: stretch; gap: 5px; }
 .bulk-edit-modal .modal-footer { position: static; }
+
+.bulk-icon-ctl { display: flex; align-items: center; }
+.bulk-icon-btn { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 30px; }
+.bulk-icon-prev { display: inline-flex; align-items: center; }
+
+#icon-picker-modal { z-index: 1200; }

@@ -2516,6 +2516,7 @@ app.whenReady().then(() => {
 
   // Bulk edit selected settings across saved sessions (user-triggered; supports dry-run preview).
   const BULK_EDIT_FIELDS = {
+    icon: { kind: 'string', allowEmpty: true },
     compression: { kind: 'bool', remoteOnly: true },
     sshKeepalive: { kind: 'bool', remoteOnly: true },
     followFolder: { kind: 'bool', remoteOnly: true },
@@ -2529,6 +2530,8 @@ app.whenReady().then(() => {
   ipcMain.handle('sessions:bulkEdit', (_event, patch = {}, opts = {}) => {
     const sessions = loadSessions();
     const scope = String(opts.scope || 'all').toLowerCase();
+    const idSet = Array.isArray(opts.sessionIds) ? new Set(opts.sessionIds) : null;
+    const targetFolder = typeof opts.folder === 'string' ? opts.folder.trim() : '';
     const clean = {};
     for (const [key, spec] of Object.entries(BULK_EDIT_FIELDS)) {
       if (!Object.prototype.hasOwnProperty.call(patch, key)) continue;
@@ -2540,7 +2543,8 @@ app.whenReady().then(() => {
         const n = Math.round(Number(v));
         if (Number.isFinite(n)) clean[key] = Math.min(spec.max, Math.max(spec.min, n));
       } else if (spec.kind === 'string') {
-        if (String(v || '').trim()) clean[key] = String(v);
+        const str = String(v ?? '').trim();
+        if (str || spec.allowEmpty) clean[key] = str;
       }
     }
 
@@ -2548,7 +2552,14 @@ app.whenReady().then(() => {
     let changed = 0;
     const next = sessions.map((s) => {
       const type = String(s.type || 'ssh').toLowerCase();
-      if (scope !== 'all' && type !== scope) return s;
+      if (idSet) {
+        if (!idSet.has(s.id)) return s;
+      } else if (targetFolder) {
+        const sf = String(s.folder || '').trim();
+        if (sf !== targetFolder && !sf.startsWith(`${targetFolder}/`)) return s;
+      } else if (scope !== 'all' && type !== scope) {
+        return s;
+      }
       matched += 1;
       const updated = { ...s };
       for (const [key, value] of Object.entries(clean)) {
@@ -2568,7 +2579,6 @@ app.whenReady().then(() => {
     if (!opts.dryRun && changed > 0) saveSessions(next);
     return { ok: true, total: sessions.length, matched, changed, dryRun: Boolean(opts.dryRun), sessions: opts.dryRun ? undefined : next };
   });
-
   ipcMain.handle('sessions:save', (_event, session) => {
     const sessions = loadSessions();
     const idx = sessions.findIndex((s) => s.id === session.id);
