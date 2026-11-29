@@ -1796,6 +1796,10 @@ function renameFolderFlow(oldName) {
 }
 
 async function deleteFolderFlow(folderName, deleteSessions = false) {
+  const msg = deleteSessions
+    ? `Delete folder "${folderName}" and all sessions inside it?`
+    : `Delete folder "${folderName}"?`;
+  if (!window.confirm(msg)) return;
   const res = await window.mobaApi.folders.delete(folderName, deleteSessions);
   state.sessions = res.sessions;
   state.folders = res.folders;
@@ -2049,6 +2053,7 @@ function renderSessions() {
             icon: '<span style="color:#f87171">&#128465;</span>',
             label: 'Delete sessions',
             onClick: async () => {
+              if (!window.confirm(`Delete ${targets.length} selected session(s)?`)) return;
               state.sessions = await window.mobaApi.sessions.deleteMany(targets.map((x) => x.id));
               state.selectedSessionIds.clear();
               renderSessions();
@@ -2121,6 +2126,7 @@ function renderSessions() {
           icon: '<span style="color:#f87171">&#128465;</span>',
           label: 'Delete session',
           onClick: async () => {
+            if (!window.confirm(`Delete session "${s.name || s.host || 'Untitled'}"?`)) return;
             state.sessions = await window.mobaApi.sessions.delete(s.id);
             state.selectedSessionIds.delete(s.id);
             renderSessions();
@@ -7296,6 +7302,7 @@ async function deploySshKeyFromModal() {
 // Bulk edit sessions
 const BULK_FIELDS = [
   { key: 'icon', label: 'Session icon', type: 'icon', def: '', note: 'Change icon for all target sessions' },
+  { key: 'username', label: 'Username', type: 'text', def: '', placeholder: '(leave blank to clear)', note: 'SSH / Telnet / SFTP' },
   { key: 'compression', label: 'Compression', type: 'bool', def: false, note: 'SSH / Telnet / SFTP' },
   { key: 'sshKeepalive', label: 'SSH keepalive', type: 'bool', def: true, note: 'SSH / Telnet / SFTP' },
   { key: 'followFolder', label: 'Follow terminal folder', type: 'bool', def: true, note: 'SSH / Telnet / SFTP' },
@@ -7382,6 +7389,8 @@ function openBulkEditModal(target = {}) {
     let ctl;
     if (f.type === 'icon') {
       ctl = `<div class="bulk-ctl bulk-icon-ctl"><button type="button" id="bulk-val-icon" class="moba-btn bulk-icon-btn" data-icon-val="" disabled><span class="bulk-icon-prev">${renderSessionIconHtml({ type: 'ssh', icon: '' })}</span><span>Choose icon...</span></button></div>`;
+    } else if (f.type === 'text') {
+      ctl = `<input id="bulk-val-${f.key}" class="bulk-ctl" type="text" value="${escapeHtmlSafe(f.def)}" placeholder="${escapeHtmlSafe(f.placeholder || '')}" disabled />`;
     } else if (f.type === 'number') {
       ctl = `<input id="bulk-val-${f.key}" class="bulk-ctl" type="number" min="${f.min}" max="${f.max}" value="${f.def}" disabled />`;
     } else {

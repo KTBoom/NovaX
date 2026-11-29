@@ -1087,7 +1087,7 @@ function parseSecureCrtXmlSessions(xmlText) {
               type,
               host,
               port,
-              username: String(p.Username || 'root').trim() || 'root',
+              username: String(p.Username || '').trim(),
               privateKeyPath: String(p['Identity Filename V2'] || p['Identity Filename'] || '').trim()
             });
           }
@@ -1538,13 +1538,11 @@ function buildSshConnectOpts(node, resolvedUsername, resolvedPassword) {
         'ssh-rsa'
       ],
       cipher: [
-        'aes128-gcm',
-        'aes128-gcm@openssh.com',
-        'aes256-gcm',
-        'aes256-gcm@openssh.com',
         'aes128-ctr',
         'aes192-ctr',
         'aes256-ctr',
+        'aes128-gcm@openssh.com',
+        'aes256-gcm@openssh.com',
         'aes256-cbc',
         'aes192-cbc',
         'aes128-cbc',
@@ -2517,6 +2515,7 @@ app.whenReady().then(() => {
   // Bulk edit selected settings across saved sessions (user-triggered; supports dry-run preview).
   const BULK_EDIT_FIELDS = {
     icon: { kind: 'string', allowEmpty: true },
+    username: { kind: 'string', allowEmpty: true, remoteOnly: true },
     compression: { kind: 'bool', remoteOnly: true },
     sshKeepalive: { kind: 'bool', remoteOnly: true },
     followFolder: { kind: 'bool', remoteOnly: true },
