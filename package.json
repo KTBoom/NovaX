@@ -5,6 +5,7 @@
   "description": "NovaX — Multi-tabbed terminal, SSH, Telnet, and SFTP client",
   "license": "MIT",
   "author": "NovaX",
+  "repository": "https://github.com/KTBoom/NovaX",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",

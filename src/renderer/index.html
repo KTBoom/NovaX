@@ -259,6 +259,14 @@
 
       <!-- Right Main Stage -->
       <main class="main-area">
+        <!-- Update Available Banner -->
+        <div id="update-banner" class="update-banner hidden">
+          <span id="update-banner-text">A new version of NovaX is available.</span>
+          <div class="update-banner-actions">
+            <button type="button" id="btn-update-download" class="mini-btn primary">Download</button>
+            <button type="button" id="btn-update-dismiss" class="mini-btn">Dismiss</button>
+          </div>
+        </div>
         <!-- Find Overlay -->
         <div id="find-bar" class="find-bar hidden">
           <input id="find-input" type="text" placeholder="Search terminal output..." />
@@ -1135,6 +1143,10 @@
                     <button type="button" id="btn-set-browse-editor" class="mini-btn" title="Select external editor (.exe)" style="color:#60a5fa">&#128196;</button>
                     <button type="button" id="btn-set-reset-editor" class="mini-btn" title="Reset to built-in NovaX Text Editor" style="color:#f87171">&#10006;</button>
                   </div>
+                </div>
+                <div class="cfg-row" data-k="update check version github release">
+                  <div class="cfg-t"><span>Application updates</span><small id="set-update-status">Check GitHub Releases for a newer version of NovaX.</small></div>
+                  <button type="button" id="btn-set-check-update" class="moba-btn">Check for updates</button>
                 </div>
               </div>
               <div class="cfg-linkcards">

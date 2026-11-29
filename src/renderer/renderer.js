@@ -6683,6 +6683,7 @@ function buildCommandPaletteItems() {
     { icon: '&#9679;', title: 'Toggle Session Logging (Current Tab)', sub: 'Start or stop automatic logging for the active terminal tab', keywords: 'log logging record start stop session', run: () => toggleTabLogging(state.activeTabId) },
     { icon: '&#128203;', title: 'Copy All Terminal Output', sub: 'Copy entire terminal scrollback buffer to clipboard', keywords: 'copy all output buffer terminal', run: () => copyTabAllOutput(state.activeTabId) },
     { icon: '&#128194;', title: 'Open Logs Folder', sub: 'Open NovaX_Logs directory in File Explorer', keywords: 'open logs folder directory', run: () => openLogsFolder() },
+    { icon: '&#11015;', title: 'Check for Updates', sub: 'Check GitHub Releases for a newer version of NovaX', keywords: 'update check version github release', run: () => checkAppUpdates(false) },
     { icon: '&#9881;', title: 'Open Settings', sub: 'NovaX Configuration (General, Terminal, SSH, Security)', keywords: 'settings config preferences known hosts', run: () => openSettingsModal() }
   ];
 
@@ -6848,6 +6849,16 @@ function initSshKeysModalHelpers() {
   });
   document.getElementById('btn-status-save-output')?.addEventListener('click', () => {
     saveTabOutputToFile(state.activeTabId);
+  });
+  document.getElementById('btn-set-check-update')?.addEventListener('click', () => {
+    checkAppUpdates(false);
+  });
+  document.getElementById('btn-update-dismiss')?.addEventListener('click', () => {
+    document.getElementById('update-banner')?.classList.add('hidden');
+  });
+  document.getElementById('btn-update-download')?.addEventListener('click', () => {
+    const url = document.getElementById('btn-update-download')?.dataset.url;
+    if (url) window.mobaApi.app.openExternal(url);
   });
   initNetToolsHelpers();
   initBulkEditHelpers();
@@ -7484,6 +7495,40 @@ function persistExpandedFolders() {
   }, 250);
 }
 
+async function checkAppUpdates(silent = false) {
+  const statusEl = document.getElementById('set-update-status');
+  const btn = document.getElementById('btn-set-check-update');
+  if (!silent && statusEl) statusEl.textContent = 'Checking GitHub Releases...';
+  if (!silent && btn) btn.disabled = true;
+  try {
+    const res = await window.mobaApi.app.checkUpdate();
+    if (!res?.ok) {
+      if (!silent) {
+        const msg = res?.error || 'Could not check for updates.';
+        if (statusEl) statusEl.textContent = msg;
+        els.statusText.textContent = `Update check: ${msg}`;
+      }
+      return;
+    }
+    if (res.hasUpdate) {
+      const banner = document.getElementById('update-banner');
+      const txt = document.getElementById('update-banner-text');
+      const dlBtn = document.getElementById('btn-update-download');
+      if (txt) txt.textContent = `NovaX v${res.latestVersion} is available (current: v${res.currentVersion}).`;
+      if (dlBtn) dlBtn.dataset.url = res.downloadUrl || res.releaseUrl || '';
+      banner?.classList.remove('hidden');
+      if (statusEl) statusEl.textContent = `Update available: v${res.latestVersion} (current: v${res.currentVersion})`;
+      els.statusText.textContent = `NovaX v${res.latestVersion} is available.`;
+    } else if (!silent) {
+      const msg = `You are using the latest version (v${res.currentVersion}).`;
+      if (statusEl) statusEl.textContent = msg;
+      els.statusText.textContent = msg;
+    }
+  } finally {
+    if (!silent && btn) btn.disabled = false;
+  }
+}
+
 async function init() {
   setupEvents();
   initSshKeysModalHelpers();
@@ -7508,6 +7553,7 @@ async function init() {
   drawCpuSparkline();
   pollRemoteMonitor();
   setInterval(pollRemoteMonitor, 3000);
+  setTimeout(() => checkAppUpdates(true), 2500);
 
   if (state.credStatus?.hasMasterPassword && !state.credStatus?.unlocked) {
     openMasterPassModal('unlock');

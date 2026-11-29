@@ -5790,3 +5790,7 @@ html, body {
 .bulk-icon-prev { display: inline-flex; align-items: center; }
 
 #icon-picker-modal { z-index: 1200; }
+
+.update-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 14px; background: rgba(2, 132, 199, 0.18); border-bottom: 1px solid rgba(56, 189, 248, 0.35); color: #e0f2fe; font-size: 12.5px; }
+.update-banner.hidden { display: none; }
+.update-banner-actions { display: flex; align-items: center; gap: 6px; }

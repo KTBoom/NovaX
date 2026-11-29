@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const net = require('net');
+const https = require('https');
 const crypto = require('crypto');
 const { spawn, exec } = require('child_process');
 const { Client: SshClient, utils: sshUtils } = require('ssh2');
@@ -4159,6 +4160,93 @@ function startSshTunnel(tunnelConfig) {
     const ctx = resolveTerminalLogContext('', true);
     const errMsg = await shell.openPath(ctx.logDir);
     return errMsg ? { ok: false, error: errMsg } : { ok: true, logDir: ctx.logDir };
+  });
+
+  // Check for Updates via GitHub Releases
+  const resolveGithubRepoSlug = () => {
+    try {
+      const pkg = require(path.join(__dirname, '..', 'package.json'));
+      const raw = typeof pkg.repository === 'string' ? pkg.repository : (pkg.repository?.url || '');
+      const m = String(raw).match(/github\.com[/:]([^/]+\/[^/.]+)/i);
+      return m ? m[1] : '';
+    } catch {
+      return '';
+    }
+  };
+
+  const compareSemver = (a, b) => {
+    const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+    const pb = String(b || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+      if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+      if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+    }
+    return 0;
+  };
+
+  ipcMain.handle('app:openExternal', (_event, url) => {
+    const target = String(url || '').trim();
+    if (!/^https:\/\//i.test(target)) return { ok: false, error: 'Invalid URL' };
+    shell.openExternal(target);
+    return { ok: true };
+  });
+
+  ipcMain.handle('app:checkUpdate', () => {
+    const currentVersion = app.getVersion();
+    const slug = resolveGithubRepoSlug();
+    if (!slug) {
+      return Promise.resolve({ ok: false, currentVersion, error: 'GitHub repository is not configured in package.json.' });
+    }
+    return new Promise((resolve) => {
+      const req = https.get(
+        `https://api.github.com/repos/${slug}/releases/latest`,
+        {
+          headers: {
+            'User-Agent': `NovaX/${currentVersion}`,
+            Accept: 'application/vnd.github+json'
+          },
+          timeout: 6000
+        },
+        (res) => {
+          let body = '';
+          res.on('data', (chunk) => { body += chunk.toString('utf8'); });
+          res.on('end', () => {
+            if (res.statusCode === 404) {
+              return resolve({ ok: false, currentVersion, error: 'No releases published on GitHub yet.' });
+            }
+            if (res.statusCode !== 200) {
+              return resolve({ ok: false, currentVersion, error: `GitHub API returned status ${res.statusCode}` });
+            }
+            try {
+              const data = JSON.parse(body);
+              const latestVersion = String(data.tag_name || '').replace(/^v/i, '');
+              const hasUpdate = Boolean(latestVersion && compareSemver(latestVersion, currentVersion) > 0);
+              const exeAsset = Array.isArray(data.assets)
+                ? data.assets.find((a) => String(a.name || '').toLowerCase().endsWith('.exe'))
+                : null;
+              resolve({
+                ok: true,
+                currentVersion,
+                latestVersion: latestVersion || currentVersion,
+                hasUpdate,
+                releaseName: data.name || `v${latestVersion}`,
+                releaseUrl: data.html_url || `https://github.com/${slug}/releases`,
+                downloadUrl: exeAsset?.browser_download_url || data.html_url || `https://github.com/${slug}/releases`
+              });
+            } catch (err) {
+              resolve({ ok: false, currentVersion, error: err.message });
+            }
+          });
+        }
+      );
+      req.on('timeout', () => {
+        req.destroy();
+        resolve({ ok: false, currentVersion, error: 'Connection timed out.' });
+      });
+      req.on('error', (err) => {
+        resolve({ ok: false, currentVersion, error: err.message });
+      });
+    });
   });
 
   ipcMain.handle('sshKeys:deploy', async (_event, payload = {}) => {

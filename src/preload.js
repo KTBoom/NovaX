@@ -159,5 +159,9 @@ contextBridge.exposeInMainWorld('mobaApi', {
     saveOutput: (payload) => ipcRenderer.invoke('termLog:saveOutput', payload),
     openFile: (tabId) => ipcRenderer.invoke('termLog:openFile', tabId),
     openFolder: () => ipcRenderer.invoke('termLog:openFolder')
+  },
+  app: {
+    checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
+    openExternal: (url) => ipcRenderer.invoke('app:openExternal', url)
   }
 });
