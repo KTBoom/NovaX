@@ -199,7 +199,10 @@ const FOLDER_PALETTES = {
   'folder-blue': { label: 'Blue Folder', back: '#1d4ed8', front: '#60a5fa', stroke: '#1e40af', sheet: '#dbeafe' },
   'folder-green': { label: 'Green Folder', back: '#15803d', front: '#4ade80', stroke: '#166534', sheet: '#dcfce7' },
   'folder-red': { label: 'Red Folder', back: '#b91c1c', front: '#f87171', stroke: '#991b1b', sheet: '#fee2e2' },
-  'folder-purple': { label: 'Purple Folder', back: '#6d28d9', front: '#a78bfa', stroke: '#5b21b6', sheet: '#ede9fe' }
+  'folder-purple': { label: 'Purple Folder', back: '#6d28d9', front: '#a78bfa', stroke: '#5b21b6', sheet: '#ede9fe' },
+  'folder-teal': { label: 'Teal Folder (Network)', back: '#0f766e', front: '#2dd4bf', stroke: '#115e59', sheet: '#ccfbf1' },
+  'folder-orange': { label: 'Orange Folder (ELK)', back: '#c2410c', front: '#fb923c', stroke: '#9a3412', sheet: '#ffedd5' },
+  'folder-slate': { label: 'Slate Folder (Infra)', back: '#334155', front: '#94a3b8', stroke: '#1e293b', sheet: '#e2e8f0' }
 };
 
 function buildFolderSvgHtml(paletteKey = 'folder', isOpen = true) {
@@ -225,6 +228,9 @@ const BUILTIN_ICONS = [
   { id: 'folder-green', label: 'Green Folder', html: buildFolderSvgHtml('folder-green', true) },
   { id: 'folder-red', label: 'Red Folder', html: buildFolderSvgHtml('folder-red', true) },
   { id: 'folder-purple', label: 'Purple Folder', html: buildFolderSvgHtml('folder-purple', true) },
+  { id: 'folder-teal', label: 'Teal Folder (Network)', html: buildFolderSvgHtml('folder-teal', true) },
+  { id: 'folder-orange', label: 'Orange Folder (ELK)', html: buildFolderSvgHtml('folder-orange', true) },
+  { id: 'folder-slate', label: 'Slate Folder (Infra)', html: buildFolderSvgHtml('folder-slate', true) },
   { id: 'folder-linux', label: 'Linux Folder', html: '<svg viewBox="0 0 24 24" width="15" height="15"><path d="M2 6a2 2 0 0 1 2-2h4l2 2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6z" fill="#60a5fa" stroke="#3b82f6" stroke-width="1"/><ellipse cx="15" cy="14" rx="4.2" ry="5" fill="#18181b"/><ellipse cx="15" cy="15" rx="2.4" ry="3.2" fill="#fafafa"/><polygon points="13.8,11.8 16.2,11.8 15,13.4" fill="#f59e0b"/></svg>' },
   { id: 'key', label: 'SSH Key', html: '<span class="key-badge">&#128273;</span>' },
   { id: 'terminal', label: 'Terminal', html: '<span class="key-badge local">&gt;_</span>' },
@@ -250,7 +256,15 @@ const BUILTIN_ICONS = [
   { id: 'warning', label: 'Alert', html: '<svg viewBox="0 0 24 24" width="15" height="15"><polygon points="12,3 22,20 2,20" fill="#eab308"/><text x="12" y="18" text-anchor="middle" fill="#111" font-size="12" font-weight="bold">!</text></svg>' },
   { id: 'cube', label: '3D Cube', html: '<svg viewBox="0 0 24 24" width="15" height="15"><polygon points="12,2 21,7 12,12 3,7" fill="#4ade80"/><polygon points="3,7 12,12 12,22 3,17" fill="#22c55e"/><polygon points="21,7 12,12 12,22 21,17" fill="#15803d"/></svg>' },
   { id: 'git', label: 'Git', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="4" y="4" width="16" height="16" rx="3" transform="rotate(45 12 12)" fill="#f97316"/><circle cx="12" cy="9" r="1.8" fill="#fff"/><circle cx="12" cy="15" r="1.8" fill="#fff"/><path d="M12 9v6" stroke="#fff" stroke-width="1.8"/></svg>' },
-  { id: 'zabbix', label: 'Zabbix', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="3" y="3" width="18" height="18" rx="2" fill="#dc2626"/><text x="12" y="17" text-anchor="middle" fill="#fff" font-size="14" font-weight="bold">Z</text></svg>' }
+  { id: 'zabbix', label: 'Zabbix', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="3" y="3" width="18" height="18" rx="3" fill="#dc2626"/><text x="12" y="17" text-anchor="middle" fill="#fff" font-size="14" font-weight="bold">Z</text></svg>' },
+  { id: 'router', label: 'Router (Network)', html: '<svg viewBox="0 0 24 24" width="15" height="15"><circle cx="12" cy="12" r="9.5" fill="#0369a1" stroke="#38bdf8" stroke-width="1.4"/><path d="M12 5v5M12 19v-5M5 12h5M19 12h-5" stroke="#e0f2fe" stroke-width="1.6" stroke-linecap="round"/><polygon points="12,3.8 10.2,6.5 13.8,6.5" fill="#7dd3fc"/><polygon points="12,20.2 10.2,17.5 13.8,17.5" fill="#7dd3fc"/><polygon points="3.8,12 6.5,10.2 6.5,13.8" fill="#7dd3fc"/><polygon points="20.2,12 17.5,10.2 17.5,13.8" fill="#7dd3fc"/></svg>' },
+  { id: 'switch', label: 'Switch (Network)', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="2.5" y="6" width="19" height="12" rx="2.5" fill="#0f766e" stroke="#2dd4bf" stroke-width="1.4"/><path d="M6 10h9M18 14H9" stroke="#ccfbf1" stroke-width="1.6" stroke-linecap="round"/><polygon points="16.5,8.2 19,10 16.5,11.8" fill="#5eead4"/><polygon points="7.5,12.2 5,14 7.5,15.8" fill="#5eead4"/></svg>' },
+  { id: 'wlc', label: 'Wireless / WLC', html: '<svg viewBox="0 0 24 24" width="15" height="15"><path d="M4.5 9.5a11 11 0 0 1 15 0" fill="none" stroke="#a78bfa" stroke-width="2" stroke-linecap="round"/><path d="M7.5 12.8a6.8 6.8 0 0 1 9 0" fill="none" stroke="#c4b5fd" stroke-width="2" stroke-linecap="round"/><path d="M10.2 16a2.8 2.8 0 0 1 3.6 0" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="19" r="1.6" fill="#38bdf8"/></svg>' },
+  { id: 'isp', label: 'ISP / WAN Link', html: '<svg viewBox="0 0 24 24" width="15" height="15"><circle cx="12" cy="10" r="7" fill="#0284c7" stroke="#7dd3fc" stroke-width="1.3"/><ellipse cx="12" cy="10" rx="3.2" ry="7" fill="none" stroke="#bae6fd" stroke-width="1.1"/><path d="M5 10h14M12 17v3M6 20h12" stroke="#4ade80" stroke-width="1.7" stroke-linecap="round"/></svg>' },
+  { id: 'loadbalancer', label: 'Load Balancer / Proxy', html: '<svg viewBox="0 0 24 24" width="15" height="15"><circle cx="5" cy="12" r="2.5" fill="#38bdf8"/><circle cx="19" cy="6" r="2.3" fill="#4ade80"/><circle cx="19" cy="12" r="2.3" fill="#4ade80"/><circle cx="19" cy="18" r="2.3" fill="#4ade80"/><path d="M7.5 12h4.5M12 12l4.7-5.5M12 12h4.7M12 12l4.7 5.5" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round"/></svg>' },
+  { id: 'elk', label: 'ELK / Logs', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="3" y="4" width="18" height="4.5" rx="1.5" fill="#facc15"/><rect x="3" y="9.8" width="14" height="4.5" rx="1.5" fill="#38bdf8"/><rect x="3" y="15.5" width="18" height="4.5" rx="1.5" fill="#ec4899"/></svg>' },
+  { id: 'plant', label: 'Plant / Factory', html: '<svg viewBox="0 0 24 24" width="15" height="15"><path d="M3 20V11l5 3v-3l5 3V8l8 4v8H3z" fill="#f59e0b" stroke="#fde68a" stroke-width="1.2" stroke-linejoin="round"/><rect x="16" y="4" width="2.5" height="5" fill="#94a3b8"/></svg>' },
+  { id: 'supplier', label: 'Supplier / Partner', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="3" y="7" width="8" height="13" rx="1.5" fill="#8b5cf6"/><rect x="13" y="4" width="8" height="16" rx="1.5" fill="#6366f1"/><path d="M5.5 11h3M5.5 14h3M15.5 8h3M15.5 11h3M15.5 14h3" stroke="#ede9fe" stroke-width="1.3" stroke-linecap="round"/></svg>' }
 ];
 
 function renderSessionIconHtml(sessionOrIcon, fallbackType = 'ssh') {
