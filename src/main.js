@@ -1028,6 +1028,90 @@ function saveCredentials(list) {
 }
 
 // Parse NovaX JSON sessions export
+function decodeXmlEntities(str) {
+  return String(str || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function parseSecureCrtXmlSessions(xmlText) {
+  const text = String(xmlText || '');
+  if (!text.trim()) return [];
+
+  const tagRe = /<(\/?)(key|string|dword)\b([^>]*?)(\/?)>/gi;
+  const stack = [];
+  let inSessions = false;
+  let sessionsDepth = -1;
+  const imported = [];
+  let match;
+
+  while ((match = tagRe.exec(text)) !== null) {
+    const isClose = match[1] === '/';
+    const tag = match[2].toLowerCase();
+    const attrs = match[3] || '';
+    const isSelfClose = match[4] === '/';
+    const nameMatch = attrs.match(/\bname="([^"]*)"/i);
+    const attrName = nameMatch ? decodeXmlEntities(nameMatch[1]) : '';
+
+    if (tag === 'key') {
+      if (!isClose) {
+        if (!inSessions && attrName === 'Sessions') {
+          inSessions = true;
+          sessionsDepth = stack.length;
+        }
+        const node = { name: attrName, props: {}, isSession: false };
+        stack.push(node);
+        if (isSelfClose) stack.pop();
+      } else if (stack.length) {
+        const popped = stack.pop();
+        if (inSessions && stack.length === sessionsDepth) {
+          inSessions = false;
+          sessionsDepth = -1;
+        } else if (inSessions && stack.length > sessionsDepth) {
+          const p = popped.props;
+          const host = String(p.Hostname || '').trim();
+          const protoRaw = String(p['Protocol Name'] || '').trim().toUpperCase();
+          if (host && (popped.isSession || protoRaw)) {
+            let type = 'ssh';
+            if (protoRaw.includes('TELNET')) type = 'telnet';
+            else if (protoRaw === 'SFTP') type = 'sftp';
+            const folderParts = stack.slice(sessionsDepth + 1).map((s) => s.name).filter(Boolean);
+            const port = Number(p['[SSH2] Port'] || p.Port) || (type === 'telnet' ? 23 : 22);
+            imported.push({
+              id: `imp-scrt-${Date.now()}-${imported.length}`,
+              name: popped.name || host,
+              folder: folderParts.join('/'),
+              type,
+              host,
+              port,
+              username: String(p.Username || 'root').trim() || 'root',
+              privateKeyPath: String(p['Identity Filename V2'] || p['Identity Filename'] || '').trim()
+            });
+          }
+        }
+      }
+      continue;
+    }
+
+    if (!inSessions || !stack.length || isClose) continue;
+    const current = stack[stack.length - 1];
+    if (!isSelfClose) {
+      const endTag = `</${tag}>`;
+      const endIdx = text.indexOf(endTag, tagRe.lastIndex);
+      if (endIdx >= 0) {
+        const val = decodeXmlEntities(text.slice(tagRe.lastIndex, endIdx).trim());
+        current.props[attrName] = val;
+        if (attrName === 'Is Session' && val === '1') current.isSession = true;
+        tagRe.lastIndex = endIdx + endTag.length;
+      }
+    }
+  }
+  return imported;
+}
+
 function parseImportedSessions(content) {
   const trimmed = String(content || '').trim();
   if (!trimmed) return [];
@@ -2644,32 +2728,45 @@ app.whenReady().then(() => {
     const targetFolder = opts?.targetFolder ? String(opts.targetFolder).trim() : '';
     const pick = await dialog.showOpenDialog(mainWindow, {
       title: targetFolder
-        ? `Import sessions into "${targetFolder}" (.json)`
-        : 'Import NovaX Sessions (.json)',
+        ? `Import sessions into "${targetFolder}" (.json or SecureCRT .xml)`
+        : 'Import Sessions (.json or SecureCRT .xml)',
       properties: ['openFile'],
       filters: [
-        { name: 'NovaX Sessions (*.json)', extensions: ['json'] }
+        { name: 'Supported Sessions (*.json, *.xml)', extensions: ['json', 'xml'] },
+        { name: 'NovaX Sessions (*.json)', extensions: ['json'] },
+        { name: 'SecureCRT Export (*.xml)', extensions: ['xml'] }
       ]
     });
     if (pick.canceled || !pick.filePaths.length) return { canceled: true };
 
-    const raw = fs.readFileSync(pick.filePaths[0], 'utf8');
-    const imported = parseImportedSessions(raw);
+    const filePath = pick.filePaths[0];
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const isXml = filePath.toLowerCase().endsWith('.xml') || /^\s*<\?xml|^\s*<VanDyke/i.test(raw);
+    const imported = isXml ? parseSecureCrtXmlSessions(raw) : parseImportedSessions(raw);
+    if (!imported.length) {
+      return { ok: false, error: isXml ? 'No valid SSH/Telnet/SFTP sessions found in SecureCRT XML.' : 'No sessions found in file.' };
+    }
+
     const current = loadSessions();
+    const extraFolders = new Set();
     for (const rawItem of imported) {
-      const item = targetFolder ? { ...rawItem, folder: targetFolder } : rawItem;
+      const mergedFolder = targetFolder
+        ? (rawItem.folder ? `${targetFolder}/${rawItem.folder}` : targetFolder)
+        : (rawItem.folder || '');
+      const item = { ...rawItem, folder: mergedFolder };
+      if (mergedFolder) extraFolders.add(mergedFolder);
       const existingIdx = current.findIndex((s) => s.name === item.name && s.folder === item.folder);
       if (existingIdx >= 0) current[existingIdx] = { ...current[existingIdx], ...item };
       else current.push(item);
     }
     saveSessions(current);
-    if (targetFolder) {
-      const folders = loadFolders();
-      if (!folders.includes(targetFolder)) saveFolders([...folders, targetFolder]);
+    if (extraFolders.size > 0) {
+      const folders = new Set(loadFolders());
+      for (const f of extraFolders) folders.add(f);
+      saveFolders([...folders]);
     }
     return { ok: true, sessions: current, folders: loadFolders(), importedCount: imported.length };
   });
-
   ipcMain.handle('sessions:saveMany', (_event, updatedList) => {
     if (!Array.isArray(updatedList)) return loadSessions();
     const current = loadSessions();

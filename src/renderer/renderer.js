@@ -4408,7 +4408,7 @@ function setupEvents() {
       { sep: true },
       {
         icon: '<span style="color:#facc15">&#128194;</span>',
-        label: 'Import sessions (.json)...',
+        label: 'Import sessions (.json / .xml)...',
         onClick: handleImportSessions
       },
       {
