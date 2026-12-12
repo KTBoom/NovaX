@@ -53,6 +53,12 @@ contextBridge.exposeInMainWorld('mobaApi', {
     importFile: (opts) => ipcRenderer.invoke('colors:importFile', opts),
     exportFile: (payload) => ipcRenderer.invoke('colors:exportFile', payload)
   },
+  highlights: {
+    list: () => ipcRenderer.invoke('highlights:list'),
+    save: (ruleSets) => ipcRenderer.invoke('highlights:save', ruleSets),
+    importFile: () => ipcRenderer.invoke('highlights:importFile'),
+    exportFile: (payload) => ipcRenderer.invoke('highlights:exportFile', payload)
+  },
   presets: {
     get: () => ipcRenderer.invoke('presets:get'),
     save: (type, preset) => ipcRenderer.invoke('presets:save', { type, preset })

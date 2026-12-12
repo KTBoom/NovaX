@@ -7,6 +7,7 @@ const https = require('https');
 const crypto = require('crypto');
 const { spawn, exec } = require('child_process');
 const { Client: SshClient, utils: sshUtils } = require('ssh2');
+const highlightEngine = require('./highlight-engine');
 
 const hostAppDataDir = (() => {
   try {
@@ -93,7 +94,8 @@ function createEmptyPortableStore() {
     credentials: null,
     knownHosts: null,
     tunnels: null,
-    snippets: null
+    snippets: null,
+    highlightRules: null
   };
 }
 
@@ -147,6 +149,7 @@ function serializeNovaXIni(store) {
   writePayloadEntry('KnownHosts', store.knownHosts);
   writeArrayEntries('Tunnels', store.tunnels);
   writeArrayEntries('Snippets', store.snippets);
+  writePayloadEntry('HighlightRules', store.highlightRules);
 
   return lines.join('\r\n');
 }
@@ -221,6 +224,7 @@ function parseNovaXIni(rawText) {
   store.knownHosts = readPayloadSection('KnownHosts');
   store.tunnels = readArraySection('Tunnels');
   store.snippets = readArraySection('Snippets');
+  store.highlightRules = readPayloadSection('HighlightRules');
 
   return store;
 }
@@ -299,7 +303,8 @@ const FILE_TO_STORE_KEY = {
   'credentials.json': 'credentials',
   'known_hosts.json': 'knownHosts',
   'tunnels.json': 'tunnels',
-  'snippets.json': 'snippets'
+  'snippets.json': 'snippets',
+  'highlight_rules.json': 'highlightRules'
 };
 
 function readStoreSection(fileName, getDefaults) {
@@ -627,6 +632,8 @@ function getDefaultSettings() {
     scrollback: 5000,
     cursorBlink: false,
     syntaxHighlight: 'standard',
+    highlightEnabled: true,
+    activeHighlightSetId: 'builtin-linux-logs',
     pasteRightClick: true,
     pasteWarnMultiline: true,
     closePrompt: false,
@@ -696,6 +703,18 @@ function loadSettings() {
       if (!loaded.customColorThemes || typeof loaded.customColorThemes !== 'object' || Array.isArray(loaded.customColorThemes)) {
         loaded.customColorThemes = {};
       }
+      // One-time migration from legacy syntaxHighlight setting
+      if (rawSettings.activeHighlightSetId === undefined && rawSettings.highlightEnabled === undefined && rawSettings.syntaxHighlight) {
+        if (rawSettings.syntaxHighlight === 'none') {
+          loaded.highlightEnabled = false;
+        } else if (rawSettings.syntaxHighlight === 'cisco') {
+          loaded.highlightEnabled = true;
+          loaded.activeHighlightSetId = 'builtin-network-cisco';
+        } else {
+          loaded.highlightEnabled = true;
+          loaded.activeHighlightSetId = 'builtin-linux-logs';
+        }
+      }
       ensureLogDirectoryPrepared(loaded);
       cachedSettings = loaded;
       return cachedSettings;
@@ -712,6 +731,17 @@ function saveSettings(settings) {
   writeStoreSection('settings.json', merged);
   cachedSettings = merged;
   return merged;
+}
+
+function loadHighlightRuleSets() {
+  const raw = readStoreSection('highlight_rules.json', () => highlightEngine.getBuiltinRuleSets());
+  return highlightEngine.normalizeRuleSets(raw);
+}
+
+function saveHighlightRuleSets(ruleSets) {
+  const normalized = highlightEngine.normalizeRuleSets(ruleSets);
+  writeStoreSection('highlight_rules.json', normalized);
+  return normalized;
 }
 
 function loadMasterMeta() {
@@ -2910,6 +2940,53 @@ app.whenReady().then(() => {
     };
     fs.writeFileSync(outPath, JSON.stringify(themePayload, null, 2), 'utf8');
     return { ok: true, filePath: outPath };
+  });
+
+  // Custom Keyword Highlighting Rule Sets CRUD + Import/Export (.ini / .json)
+  ipcMain.handle('highlights:list', () => loadHighlightRuleSets());
+  ipcMain.handle('highlights:save', (_event, ruleSets) => saveHighlightRuleSets(ruleSets));
+  ipcMain.handle('highlights:importFile', async () => {
+    const pick = await dialog.showOpenDialog(mainWindow, {
+      title: 'Import Keyword Highlighting Rules (SecureCRT .ini or NovaX .json)',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Keyword Highlighting Files (*.ini;*.json)', extensions: ['ini', 'json'] },
+        { name: 'SecureCRT Keyword List (*.ini)', extensions: ['ini'] },
+        { name: 'NovaX Highlight Rules (*.json)', extensions: ['json'] },
+        { name: 'All Files (*.*)', extensions: ['*'] }
+      ]
+    });
+    if (pick.canceled || !pick.filePaths.length) return { canceled: true };
+    const targetPath = pick.filePaths[0];
+    try {
+      const content = fs.readFileSync(targetPath, 'utf8');
+      const fileName = path.basename(targetPath);
+      const ext = path.extname(targetPath).toLowerCase();
+      return { ok: true, fileName, ext, content, filePath: targetPath };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : 'Failed to read file.' };
+    }
+  });
+  ipcMain.handle('highlights:exportFile', async (_event, payload = {}) => {
+    const format = payload?.format === 'ini' ? 'ini' : 'json';
+    const rawName = String(payload?.defaultName || 'NovaX_Highlight_Rules').trim();
+    const safeBase = rawName.replace(/[\\/:*?"<>|]+/g, '_').replace(/^_+|_+$/g, '') || 'NovaX_Highlight_Rules';
+    const save = await dialog.showSaveDialog(mainWindow, {
+      title: format === 'ini' ? 'Export SecureCRT Keyword List (.ini)' : 'Export NovaX Highlight Rules (.json)',
+      defaultPath: `${safeBase}.${format}`,
+      filters: format === 'ini'
+        ? [{ name: 'SecureCRT Keyword List (*.ini)', extensions: ['ini'] }]
+        : [{ name: 'NovaX Highlight Rules (*.json)', extensions: ['json'] }]
+    });
+    if (save.canceled || !save.filePath) return { canceled: true };
+    const extSuffix = `.${format}`;
+    const outPath = save.filePath.toLowerCase().endsWith(extSuffix) ? save.filePath : `${save.filePath}${extSuffix}`;
+    try {
+      fs.writeFileSync(outPath, String(payload?.content ?? ''), 'utf8');
+      return { ok: true, filePath: outPath };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : 'Failed to save file.' };
+    }
   });
   ipcMain.handle('presets:get', () => loadSessionPresets());
   ipcMain.handle('presets:save', (_event, { type, preset }) => saveSessionPreset(type, preset));

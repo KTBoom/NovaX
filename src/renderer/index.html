@@ -139,6 +139,10 @@
         <div id="tab-list" class="tab-list"></div>
         <button id="btn-tab-add" class="tab-add" title="Start new local terminal tab (Ctrl+T)">+</button>
         <div class="tabbar-spacer"></div>
+        <button id="btn-highlight-quick" class="tabbar-find-btn tabbar-hl-btn" title="Keyword Highlighting (click to switch preset or toggle)">
+          <span class="hl-dot"></span>
+          <span id="hl-quick-label" class="tabbar-find-label">HL: On</span>
+        </button>
         <button id="btn-cmd-palette" class="tabbar-find-btn tabbar-cp-btn" title="Quick Command Palette (Ctrl+K)">
           <span>&#9889;</span>
           <span class="tabbar-find-label">Ctrl+K</span>
@@ -815,6 +819,16 @@
                   <input id="field-scrollback" type="number" value="5000" min="500" max="50000" step="500" />
                 </div>
               </div>
+              <div class="form-row">
+                <label>Keyword highlighting</label>
+                <div class="inline-picker">
+                  <select id="field-highlight-set" style="flex:1">
+                    <option value="">Default (Global)</option>
+                    <option value="none">None (Disabled)</option>
+                  </select>
+                  <button type="button" id="btn-session-manage-highlights" class="mini-btn" title="Open NovaX Keyword Highlighting Manager">Manage...</button>
+                </div>
+              </div>
               <div class="wiz-checks-row">
                 <label class="checkbox-inline"><input id="field-cursor-blink" type="checkbox" checked /> Cursor blink</label>
               </div>
@@ -1169,16 +1183,16 @@
                   <div class="cfg-t"><span>Default colors</span><small>Theme gallery with live preview</small></div>
                   <button type="button" id="btn-default-color-settings" class="moba-btn">&#127912; Open color settings</button>
                 </div>
-                <div class="cfg-row" data-k="syntax highlighting">
-                  <div class="cfg-t"><span>Syntax highlighting</span><small>Colorize keywords in terminal output</small></div>
-                  <select id="set-syntax-highlight" class="cfg-ctl">
-                    <option value="standard">Standard keywords (OK/warning/error/...)</option>
-                    <option value="shell">Unix shell script</option>
-                    <option value="cisco">Cisco (network configuration)</option>
-                    <option value="perl">Perl syntax</option>
-                    <option value="sql">SQL syntax</option>
-                    <option value="none">None</option>
-                  </select>
+                <div class="cfg-row" data-k="keyword syntax highlighting rules colorize">
+                  <div class="cfg-t"><span>Keyword highlighting</span><small>Highlight keywords &amp; regex patterns in terminal output (ANSI-safe)</small></div>
+                  <label class="cfg-sw"><input id="set-highlight-enabled" type="checkbox" checked /><span class="cfg-sw-track"></span></label>
+                </div>
+                <div class="cfg-row" data-k="keyword syntax highlighting rule set preset cisco linux">
+                  <div class="cfg-t"><span>Default highlight rule set</span><small>Applied to all terminals unless overridden per session</small></div>
+                  <div class="inline-picker" style="gap:6px">
+                    <select id="set-highlight-set" class="cfg-ctl" style="min-width:170px"></select>
+                    <button type="button" id="btn-open-highlight-manager" class="moba-btn">&#9998; Manage rules...</button>
+                  </div>
                 </div>
                 <div class="cfg-row" data-k="scrollback lines buffer history">
                   <div class="cfg-t"><span>Default scrollback lines</span><small>Maximum lines kept in terminal history (100 – 200,000)</small></div>
@@ -2089,14 +2103,104 @@
     </div>
   </div>
 
+  <!-- Keyword Highlighting Manager Modal -->
+  <div id="highlight-modal" class="modal-backdrop hidden">
+    <div class="modal hl-modal" role="dialog" aria-label="NovaX Keyword Highlighting Manager">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="hl-modal-icon">&#10024;</span>
+          <h2>NovaX Keyword Highlighting Manager</h2>
+        </div>
+        <button id="btn-hl-close" class="modal-x" title="Close">&times;</button>
+      </div>
+
+      <div class="hl-body">
+        <!-- Left Sidebar: Rule Sets -->
+        <aside class="hl-sidebar">
+          <div class="hl-sidebar-head">
+            <span>Rule Sets</span>
+            <button type="button" id="btn-hl-new-set" class="mini-btn" title="Create new empty rule set">+ New</button>
+          </div>
+          <div id="hl-set-list" class="hl-set-list"></div>
+          <div class="hl-sidebar-actions">
+            <div class="hl-btn-grid">
+              <button type="button" id="btn-hl-dup-set" class="mini-btn" title="Duplicate selected rule set">Duplicate</button>
+              <button type="button" id="btn-hl-ren-set" class="mini-btn" title="Rename selected rule set">Rename</button>
+              <button type="button" id="btn-hl-del-set" class="mini-btn danger" title="Delete selected rule set">Delete</button>
+              <button type="button" id="btn-hl-restore-defaults" class="mini-btn" title="Restore built-in Network / Cisco and Linux / Logs presets">Restore Defaults</button>
+            </div>
+            <div class="hl-io-bar">
+              <button type="button" id="btn-hl-import" class="moba-btn" style="width:100%" title="Import SecureCRT Keyword List (.ini) or NovaX (.json)">&#128229; Import (.ini / .json)</button>
+              <div class="hl-btn-grid">
+                <button type="button" id="btn-hl-export-ini" class="mini-btn" title="Export selected rule set to SecureCRT .ini format">Export .ini</button>
+                <button type="button" id="btn-hl-export-json" class="mini-btn" title="Export selected rule set to NovaX .json format">Export .json</button>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Right Main Area: Rules Table + Live Preview -->
+        <section class="hl-main">
+          <div class="hl-toolbar">
+            <div class="hl-toolbar-left">
+              <strong id="hl-current-set-name">Rule Set</strong>
+              <span id="hl-rule-count-badge" class="hl-count-badge">0 rules</span>
+              <button type="button" id="btn-hl-set-global" class="mini-btn" title="Set as default global rule set">Set as Global Default</button>
+            </div>
+            <div class="hl-toolbar-right">
+              <input id="hl-rule-filter" type="text" class="hl-filter-input" placeholder="Filter rules..." autocomplete="off" spellcheck="false" />
+              <button type="button" id="btn-hl-add-rule" class="moba-btn primary">+ Add Rule</button>
+              <button type="button" id="btn-hl-add-section" class="moba-btn">+ Section</button>
+            </div>
+          </div>
+
+          <div class="hl-table-head">
+            <span class="hl-col-en" title="Enable/Disable">On</span>
+            <span class="hl-col-ord" title="Priority order (top wins)">Pri</span>
+            <span class="hl-col-pat">Keyword / Regex Pattern</span>
+            <span class="hl-col-opt" title="Regex / Case-Insensitive / Bold">Options</span>
+            <span class="hl-col-clr" title="Foreground / Background color">FG / BG</span>
+            <span class="hl-col-act"></span>
+          </div>
+          <div id="hl-rules-list" class="hl-rules-list"></div>
+
+          <!-- Live Preview -->
+          <div class="hl-preview-panel">
+            <div class="hl-preview-bar">
+              <span class="hl-preview-title">Live Preview</span>
+              <div class="hl-preview-tabs">
+                <button type="button" class="hl-ptab active" data-sample="ciscoBrief">Cisco (show ip int brief)</button>
+                <button type="button" class="hl-ptab" data-sample="ciscoSyslog">Cisco Syslog</button>
+                <button type="button" class="hl-ptab" data-sample="linuxLog">Linux Logs</button>
+                <button type="button" class="hl-ptab" data-sample="custom">Custom Text</button>
+              </div>
+            </div>
+            <textarea id="hl-preview-custom-input" class="hl-preview-custom hidden" rows="2" placeholder="Type or paste sample terminal output here..." spellcheck="false"></textarea>
+            <pre id="hl-preview-box" class="hl-preview-box"></pre>
+          </div>
+        </section>
+      </div>
+
+      <div class="modal-footer">
+        <span id="hl-modal-status" class="hl-modal-status">Priority runs top-to-bottom (first match wins). Alternate screen apps (vim/htop) pause automatically.</span>
+        <div class="modal-btns">
+          <button type="button" id="btn-hl-cancel" class="moba-btn">Cancel</button>
+          <button type="button" id="btn-hl-save" class="moba-btn primary">Save &amp; Apply</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Item 4: Custom Right-Click Context Menu for Sessions & Tabs -->
   <div id="context-menu" class="context-menu hidden"></div>
   <div id="moba-hint-popup" class="moba-hint-popup hidden"></div>
+  <div id="highlight-popover" class="hl-popover hidden" role="menu" aria-label="Keyword Highlighting Quick Menu"></div>
 
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="../../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
   <script src="../../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
+  <script src="../highlight-engine.js"></script>
   <script src="./renderer.js"></script>
 </body>
 </html>
