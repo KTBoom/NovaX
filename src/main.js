@@ -2463,6 +2463,20 @@ if (process.platform === 'win32') {
   app.setAppUserModelId('com.novax.terminal');
 }
 
+const isSmokeTest = process.argv.includes('--smoke-test');
+const hasSingleInstanceLock = isSmokeTest ? true : app.requestSingleInstanceLock();
+
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else if (!isSmokeTest) {
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+}
+
 function createWindow() {
   Menu.setApplicationMenu(null);
   const icoPath = path.join(__dirname, 'icon.ico');
@@ -2535,7 +2549,7 @@ function createWindow() {
   });
 }
 
-app.whenReady().then(() => {
+if (hasSingleInstanceLock) app.whenReady().then(() => {
   ipcMain.on('app:exit', () => {
     app.quit();
   });
@@ -4095,8 +4109,31 @@ function startSshTunnel(tunnelConfig) {
     }
   });
 
-  // Network Tools: Ping Monitor & DNS Lookup
+  // Network Tools: Ping Monitor, DNS Lookup & Traceroute
+  const { parseTracerouteLine, createLineSplitter } = require('./traceroute-parser');
   const isValidNetHost = (h) => /^[A-Za-z0-9]([A-Za-z0-9._:-]{0,251}[A-Za-z0-9])?$/.test(String(h || '').trim());
+  const activeTraceroutes = new Map();
+  let tracerouteSeq = 0;
+
+  function killTracerouteChild(entry) {
+    if (!entry || !entry.child) return;
+    entry.stopped = true;
+    try {
+      if (process.platform === 'win32' && entry.child.pid) {
+        try { entry.child.kill(); } catch {}
+      } else {
+        entry.child.kill('SIGTERM');
+      }
+    } catch {}
+  }
+
+  function stopAllTraceroutes(senderId = null) {
+    for (const [id, entry] of [...activeTraceroutes.entries()]) {
+      if (senderId !== null && entry.senderId !== senderId) continue;
+      killTracerouteChild(entry);
+      activeTraceroutes.delete(id);
+    }
+  }
 
   ipcMain.handle('netTools:ping', (_event, host, timeoutMs = 2000) => {
     const target = String(host || '').trim();
@@ -4159,6 +4196,87 @@ function startSshTunnel(tunnelConfig) {
     }
     if (!result.records.length) result.error = 'No DNS records found.';
     return result;
+  });
+
+  ipcMain.handle('netTools:tracerouteStart', (event, opts = {}) => {
+    const target = String(opts?.host || '').trim();
+    if (!isValidNetHost(target)) {
+      return { ok: false, error: 'Invalid host name or IP address.' };
+    }
+    const resolveHostnames = Boolean(opts?.resolveHostnames);
+    const maxHops = Math.min(Math.max(Math.round(Number(opts?.maxHops) || 30), 1), 64);
+    const timeoutMs = Math.min(Math.max(Math.round(Number(opts?.timeoutMs) || 2000), 500), 10000);
+    const sender = event.sender;
+    const senderId = sender.id;
+
+    // Stop any previous trace for this window before starting a new one
+    stopAllTraceroutes(senderId);
+
+    const runId = `tr-${Date.now()}-${++tracerouteSeq}`;
+    const isWin = process.platform === 'win32';
+    const cmd = isWin ? 'tracert' : 'traceroute';
+    const args = isWin
+      ? ['-h', String(maxHops), '-w', String(timeoutMs), ...(resolveHostnames ? [] : ['-d']), target]
+      : ['-m', String(maxHops), '-w', String(Math.ceil(timeoutMs / 1000)), ...(resolveHostnames ? [] : ['-n']), target];
+
+    let child;
+    try {
+      child = spawn(cmd, args, { windowsHide: true });
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+
+    const entry = { child, senderId, stopped: false };
+    activeTraceroutes.set(runId, entry);
+
+    const sendEvent = (payload) => {
+      if (!sender.isDestroyed()) {
+        sender.send('netTools:tracerouteEvent', { runId, ...payload });
+      }
+    };
+
+    const handleLine = (line) => {
+      const trimmed = String(line || '').trim();
+      if (!trimmed) return;
+      const hop = parseTracerouteLine(line);
+      if (hop) {
+        sendEvent({ type: 'hop', hop });
+      } else {
+        sendEvent({ type: 'info', text: trimmed });
+      }
+    };
+
+    const stdoutSplitter = createLineSplitter(handleLine);
+    const stderrSplitter = createLineSplitter((line) => {
+      const trimmed = String(line || '').trim();
+      if (trimmed) sendEvent({ type: 'info', text: trimmed });
+    });
+
+    child.stdout.on('data', (chunk) => stdoutSplitter.push(chunk));
+    child.stderr.on('data', (chunk) => stderrSplitter.push(chunk));
+    child.on('error', (err) => {
+      activeTraceroutes.delete(runId);
+      sendEvent({ type: 'error', error: err.message });
+    });
+    child.on('close', (code) => {
+      stdoutSplitter.flush();
+      stderrSplitter.flush();
+      activeTraceroutes.delete(runId);
+      sendEvent({ type: 'done', code, stopped: entry.stopped });
+    });
+
+    return { ok: true, runId };
+  });
+
+  ipcMain.handle('netTools:tracerouteStop', (event, runId) => {
+    if (runId && activeTraceroutes.has(runId)) {
+      const entry = activeTraceroutes.get(runId);
+      killTracerouteChild(entry);
+      activeTraceroutes.delete(runId);
+    } else {
+      stopAllTraceroutes(event.sender.id);
+    }
+    return { ok: true };
   });
 
   ipcMain.handle('sshKeys:delete', (_event, name) => {
@@ -4502,6 +4620,7 @@ function startSshTunnel(tunnelConfig) {
   });
 
   app.on('before-quit', () => {
+    stopAllTraceroutes();
     for (const id of [...activeTunnels.keys()]) {
       stopSshTunnel(id);
     }

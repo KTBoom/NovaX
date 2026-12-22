@@ -110,9 +110,21 @@
               <span class="split-ico">&#128246;</span>
               <span>Ping Monitor</span>
             </button>
+            <button type="button" class="split-opt tools-opt" data-tool="multiping">
+              <span class="split-ico">&#128225;</span>
+              <span>Multi-Host Ping</span>
+            </button>
             <button type="button" class="split-opt tools-opt" data-tool="dns">
               <span class="split-ico">&#127760;</span>
               <span>DNS Lookup</span>
+            </button>
+            <button type="button" class="split-opt tools-opt" data-tool="traceroute">
+              <span class="split-ico">&#128739;</span>
+              <span>Traceroute</span>
+            </button>
+            <button type="button" class="split-opt tools-opt" data-tool="subnet">
+              <span class="split-ico">&#129518;</span>
+              <span>Subnet / CIDR Calculator</span>
             </button>
           </div>
         </div>
@@ -526,6 +538,7 @@
         <button type="button" id="btn-status-log" class="status-pill-btn hidden" title="Toggle terminal session logging (right-click for more options)">LOG OFF</button>
         <button type="button" id="btn-status-save-output" class="status-pill-btn save-out hidden" title="Save active terminal output to .log / .txt">Save Output</button>
         <span id="status-multiexec" class="badge hidden">MULTI-EXEC ON</span>
+        <button type="button" id="btn-status-zoom" class="status-pill-btn status-zoom hidden" title="Terminal font size (Ctrl+Scroll / Ctrl+/- / Ctrl+0 or click to reset)">14px</button>
         <span id="status-size">Ready</span>
       </div>
     </footer>
@@ -1913,24 +1926,28 @@
     </div>
   </div>
 
-  <!-- Ping & DNS Tools Modal -->  <div id="net-tools-modal" class="modal-backdrop hidden">
+  <!-- Network Tools Suite Modal -->
+  <div id="net-tools-modal" class="modal-backdrop hidden">
     <div class="modal net-tools-modal">
       <div class="modal-header">
         <div class="modal-title-wrap">
           <span class="modal-title-icon">&#127760;</span>
-          <h2>Tools</h2>
+          <h2>Network Tools</h2>
         </div>
         <button type="button" id="btn-net-close" class="mini-btn">x</button>
       </div>
       <div class="ssh-keys-tabs">
         <button type="button" class="ssh-keys-tab net-tab active" data-net-tab="ping">Ping Monitor</button>
+        <button type="button" class="ssh-keys-tab net-tab" data-net-tab="multiping">Multi-Ping</button>
         <button type="button" class="ssh-keys-tab net-tab" data-net-tab="dns">DNS Lookup</button>
+        <button type="button" class="ssh-keys-tab net-tab" data-net-tab="traceroute">Traceroute</button>
+        <button type="button" class="ssh-keys-tab net-tab" data-net-tab="subnet">Subnet / CIDR</button>
       </div>
       <div class="modal-body ssh-keys-body">
         <div id="net-pane-ping" class="sk-pane net-pane active">
           <div class="tun-top-row">
             <div class="form-row" style="flex:1.3">
-              <label for="net-ping-session">Saved Session (optional)</label>
+              <label for="net-ping-session">Target (Open Tabs / Saved Sessions)</label>
               <select id="net-ping-session"></select>
             </div>
             <div class="form-row" style="flex:1.3">
@@ -1947,9 +1964,14 @@
               </select>
             </div>
           </div>
-          <div class="sk-dir-actions">
+          <div class="sk-dir-actions net-action-row">
             <button type="button" id="btn-net-ping-toggle" class="moba-btn primary">&#9654; Start</button>
             <button type="button" id="btn-net-ping-clear" class="moba-btn">Clear</button>
+            <div class="net-pivot-bar">
+              <span class="net-pivot-lbl">Send host:</span>
+              <button type="button" class="mini-btn net-pivot-btn" data-pivot-from="ping" data-pivot-to="dns">&#8594; DNS</button>
+              <button type="button" class="mini-btn net-pivot-btn" data-pivot-from="ping" data-pivot-to="traceroute">&#8594; Traceroute</button>
+            </div>
           </div>
           <div class="net-stats" id="net-ping-stats">
             <span>Sent <b id="net-st-sent">0</b></span>
@@ -1961,6 +1983,67 @@
           </div>
           <canvas id="net-ping-chart" class="net-ping-chart" width="620" height="140"></canvas>
           <div id="net-ping-log" class="net-ping-log"></div>
+        </div>
+        <div id="net-pane-multiping" class="sk-pane net-pane">
+          <div class="tun-top-row">
+            <div class="form-row" style="flex:1.05">
+              <label for="net-mp-source">Load from Sessions / Tabs</label>
+              <div class="net-mp-inline">
+                <select id="net-mp-source"></select>
+                <button type="button" id="btn-net-mp-load" class="moba-btn">Load</button>
+              </div>
+            </div>
+            <div class="form-row" style="flex:1.45">
+              <label for="net-mp-add-input">Add Host(s) — comma or paste multiple lines (max 64)</label>
+              <div class="net-mp-inline">
+                <input id="net-mp-add-input" type="text" placeholder="8.8.8.8, 1.1.1.1 or Core-SW 10.0.0.1" spellcheck="false" />
+                <button type="button" id="btn-net-mp-add" class="moba-btn">+ Add</button>
+              </div>
+            </div>
+          </div>
+          <div class="sk-dir-actions net-action-row">
+            <button type="button" id="btn-net-mp-toggle" class="moba-btn primary">&#9654; Start</button>
+            <select id="net-mp-interval" class="net-mp-interval" title="Ping interval">
+              <option value="1000">1 s</option>
+              <option value="2000" selected>2 s</option>
+              <option value="3000">3 s</option>
+              <option value="5000">5 s</option>
+              <option value="10000">10 s</option>
+            </select>
+            <button type="button" id="btn-net-mp-reset" class="moba-btn">Reset Stats</button>
+            <button type="button" id="btn-net-mp-clear" class="moba-btn">Clear</button>
+            <button type="button" id="btn-net-mp-copy" class="moba-btn">Copy CSV</button>
+            <div class="net-pivot-bar" id="net-mp-filters">
+              <button type="button" class="mini-btn net-mp-filter active" data-mp-filter="all">All</button>
+              <button type="button" class="mini-btn net-mp-filter" data-mp-filter="up">UP</button>
+              <button type="button" class="mini-btn net-mp-filter" data-mp-filter="down">DOWN</button>
+            </div>
+          </div>
+          <div class="net-stats net-mp-stats">
+            <span>Total <b id="net-mp-st-total">0</b></span>
+            <span>UP <b id="net-mp-st-up" class="net-mp-up-txt">0</b></span>
+            <span>DOWN <b id="net-mp-st-down" class="net-mp-down-txt">0</b></span>
+            <span>Round <b id="net-mp-st-round">0</b></span>
+            <span id="net-mp-alert" class="net-mp-alert hidden"></span>
+          </div>
+          <div class="net-table-wrap net-mp-table-wrap">
+            <table class="net-trace-table">
+              <thead>
+                <tr>
+                  <th>Host / Session</th>
+                  <th style="width:72px">Status</th>
+                  <th style="width:74px">Last</th>
+                  <th style="width:74px">Avg</th>
+                  <th style="width:104px">Min / Max</th>
+                  <th style="width:82px">Loss</th>
+                  <th style="width:126px">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="net-mp-tbody">
+                <tr><td colspan="7" class="net-table-empty">Load a folder/sessions or add hosts above, then click Start. (Double-click a saved session row to connect)</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
         <div id="net-pane-dns" class="sk-pane net-pane">
           <form id="net-dns-form" class="sk-form">
@@ -1975,7 +2058,121 @@
               </div>
             </div>
           </form>
+          <div class="sk-dir-actions net-action-row">
+            <div class="net-pivot-bar">
+              <span class="net-pivot-lbl">Send host:</span>
+              <button type="button" class="mini-btn net-pivot-btn" data-pivot-from="dns" data-pivot-to="ping">&#8594; Ping</button>
+              <button type="button" class="mini-btn net-pivot-btn" data-pivot-from="dns" data-pivot-to="traceroute">&#8594; Traceroute</button>
+            </div>
+          </div>
           <div id="net-dns-result" class="sk-list"></div>
+        </div>
+        <div id="net-pane-traceroute" class="sk-pane net-pane">
+          <div class="tun-top-row">
+            <div class="form-row" style="flex:1.25">
+              <label for="net-trace-session">Target (Open Tabs / Saved Sessions)</label>
+              <select id="net-trace-session"></select>
+            </div>
+            <div class="form-row" style="flex:1.25">
+              <label for="net-trace-host">Host / IP</label>
+              <input id="net-trace-host" type="text" placeholder="8.8.8.8 or 1.1.1.1" />
+            </div>
+            <div class="form-row" style="flex:0.45">
+              <label for="net-trace-maxhops">Max Hops</label>
+              <input id="net-trace-maxhops" type="number" min="1" max="64" value="30" />
+            </div>
+            <div class="form-row" style="flex:0.55">
+              <label for="net-trace-timeout">Timeout (ms)</label>
+              <input id="net-trace-timeout" type="number" min="500" max="10000" step="100" value="2000" />
+            </div>
+          </div>
+          <div class="sk-dir-actions net-action-row">
+            <button type="button" id="btn-net-trace-toggle" class="moba-btn primary">&#9654; Start</button>
+            <button type="button" id="btn-net-trace-clear" class="moba-btn">Clear</button>
+            <button type="button" id="btn-net-trace-copy" class="moba-btn">Copy Result</button>
+            <label class="net-trace-chk" title="Unchecked uses -d for faster tracing without reverse DNS lookup">
+              <input type="checkbox" id="net-trace-resolve" />
+              <span>Resolve hostnames</span>
+            </label>
+            <div class="net-pivot-bar">
+              <span class="net-pivot-lbl">Send host:</span>
+              <button type="button" class="mini-btn net-pivot-btn" data-pivot-from="traceroute" data-pivot-to="ping">&#8594; Ping</button>
+              <button type="button" class="mini-btn net-pivot-btn" data-pivot-from="traceroute" data-pivot-to="dns">&#8594; DNS</button>
+            </div>
+          </div>
+          <div id="net-trace-status" class="net-trace-status">Ready. Enter a host or IP and click Start.</div>
+          <div class="net-table-wrap">
+            <table class="net-trace-table">
+              <thead>
+                <tr>
+                  <th style="width:52px">Hop</th>
+                  <th>IP / Host</th>
+                  <th style="width:74px">RTT 1</th>
+                  <th style="width:74px">RTT 2</th>
+                  <th style="width:74px">RTT 3</th>
+                  <th style="width:86px">Status</th>
+                </tr>
+              </thead>
+              <tbody id="net-trace-tbody">
+                <tr><td colspan="6" class="net-table-empty">No hops yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div id="net-pane-subnet" class="sk-pane net-pane">
+          <div class="tun-top-row">
+            <div class="form-row" style="flex:1.4">
+              <label for="net-sub-input">IPv4 / CIDR</label>
+              <input id="net-sub-input" type="text" value="192.168.10.25/24" placeholder="192.168.10.25/24" spellcheck="false" />
+            </div>
+            <div class="form-row" style="flex:0.55">
+              <label for="net-sub-cidr">Prefix</label>
+              <select id="net-sub-cidr"></select>
+            </div>
+            <div class="form-row" style="flex:1.05">
+              <label for="net-sub-mask">Subnet Mask</label>
+              <input id="net-sub-mask" type="text" value="255.255.255.0" placeholder="255.255.255.0" spellcheck="false" />
+            </div>
+          </div>
+          <div class="net-cidr-pills">
+            <span class="net-pivot-lbl">Quick CIDR:</span>
+            <button type="button" class="mini-btn net-cidr-pill" data-cidr="30">/30 (P2P)</button>
+            <button type="button" class="mini-btn net-cidr-pill" data-cidr="29">/29 (6)</button>
+            <button type="button" class="mini-btn net-cidr-pill" data-cidr="28">/28 (14)</button>
+            <button type="button" class="mini-btn net-cidr-pill" data-cidr="24">/24 (254)</button>
+            <button type="button" class="mini-btn net-cidr-pill" data-cidr="22">/22 (1022)</button>
+            <button type="button" class="mini-btn net-cidr-pill" data-cidr="16">/16</button>
+          </div>
+          <div id="net-sub-error" class="net-sub-error hidden"></div>
+          <div id="net-sub-grid" class="net-sub-grid"></div>
+          <div class="net-sub-section">
+            <div class="net-sub-sec-title">Cisco CLI Snippets</div>
+            <div id="net-sub-snippets" class="net-cisco-list"></div>
+          </div>
+          <div class="net-sub-section">
+            <div class="net-sub-split-head">
+              <span class="net-sub-sec-title">Subnet Splitter</span>
+              <div class="net-sub-split-ctl">
+                <label for="net-sub-split-prefix">Split into:</label>
+                <select id="net-sub-split-prefix"></select>
+                <span id="net-sub-split-summary" class="net-sub-split-summary"></span>
+              </div>
+            </div>
+            <div class="net-table-wrap net-split-wrap">
+              <table class="net-trace-table">
+                <thead>
+                  <tr>
+                    <th style="width:48px">#</th>
+                    <th style="width:155px">Network / CIDR</th>
+                    <th>Usable Host Range</th>
+                    <th style="width:120px">Broadcast</th>
+                    <th style="width:82px">Usable</th>
+                  </tr>
+                </thead>
+                <tbody id="net-sub-split-tbody"></tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -2201,6 +2398,8 @@
   <script src="../../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
   <script src="../../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
   <script src="../highlight-engine.js"></script>
+  <script src="../subnet-calc.js"></script>
+  <script src="../multi-ping-utils.js"></script>
   <script src="./renderer.js"></script>
 </body>
 </html>

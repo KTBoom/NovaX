@@ -157,7 +157,14 @@ contextBridge.exposeInMainWorld('mobaApi', {
   },
   netTools: {
     ping: (host, timeoutMs) => ipcRenderer.invoke('netTools:ping', host, timeoutMs),
-    dns: (host) => ipcRenderer.invoke('netTools:dns', host)
+    dns: (host) => ipcRenderer.invoke('netTools:dns', host),
+    tracerouteStart: (opts) => ipcRenderer.invoke('netTools:tracerouteStart', opts),
+    tracerouteStop: (runId) => ipcRenderer.invoke('netTools:tracerouteStop', runId),
+    onTracerouteEvent: (cb) => {
+      const listener = (_e, payload) => cb(payload);
+      ipcRenderer.on('netTools:tracerouteEvent', listener);
+      return () => ipcRenderer.removeListener('netTools:tracerouteEvent', listener);
+    }
   },
   termLog: {
     getStatus: (tabId) => ipcRenderer.invoke('termLog:getStatus', tabId),

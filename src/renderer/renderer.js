@@ -321,17 +321,59 @@ function getTab(tabId) {
 function updateStatusBar() {
   const active = getTab(state.activeTabId);
   els.statusMultiExec.classList.toggle('hidden', !state.multiExec);
+  const zoomBtn = document.getElementById('btn-status-zoom');
   if (!active) {
     els.statusDot.className = 'status-dot idle';
     els.statusText.textContent = 'Ready';
     els.statusSize.textContent = 'Ready';
+    if (zoomBtn) zoomBtn.classList.add('hidden');
     refreshTerminalLogStatusBar(null);
     return;
   }
   els.statusDot.className = `status-dot ${active.status || 'connected'}`;
   els.statusText.textContent = `${active.title} — ${active.statusLabel || 'Connected'}`;
   els.statusSize.textContent = `${active.term.cols} x ${active.term.rows}`;
+  if (zoomBtn) {
+    if (active.isSftpOnly || !active.term) {
+      zoomBtn.classList.add('hidden');
+    } else {
+      const cur = Number(active.term.options?.fontSize) || active.baseFontSize || 14;
+      const base = Number(active.baseFontSize) || 14;
+      const isZoomed = cur !== base;
+      const pct = Math.round((cur / base) * 100);
+      zoomBtn.textContent = isZoomed ? `${cur}px (${pct}%)` : `${cur}px`;
+      zoomBtn.classList.toggle('zoomed', isZoomed);
+      zoomBtn.classList.remove('hidden');
+    }
+  }
   refreshTerminalLogStatusBar(active);
+}
+
+const TERM_FONT_MIN = 6;
+const TERM_FONT_MAX = 48;
+
+function setTabFontSize(tab, nextSize) {
+  if (!tab || tab.isSftpOnly || !tab.term) return;
+  const clamped = Math.min(Math.max(Math.round(Number(nextSize) || 14), TERM_FONT_MIN), TERM_FONT_MAX);
+  if (tab.term.options.fontSize === clamped) return;
+  tab.term.options.fontSize = clamped;
+  try {
+    tab.fitAddon?.fit();
+    window.mobaApi.term.resize(tab.id, tab.term.cols, tab.term.rows);
+  } catch {}
+  updateStatusBar();
+}
+
+function adjustTabFontSize(tab, delta) {
+  if (!tab || tab.isSftpOnly || !tab.term) return;
+  const cur = Number(tab.term.options?.fontSize) || tab.baseFontSize || 14;
+  setTabFontSize(tab, cur + delta);
+}
+
+function resetTabFontSize(tab) {
+  if (!tab || tab.isSftpOnly || !tab.term) return;
+  const base = Number(tab.baseFontSize) || Number(state.settings?.fontSize) || 14;
+  setTabFontSize(tab, base);
 }
 
 async function refreshTerminalLogStatusBar(activeTab) {
@@ -932,6 +974,7 @@ function renderMultiExecGrid() {
     });
 
     body.addEventListener('wheel', (e) => {
+      if (e.ctrlKey) return;
       if (!state.multiExec || !state.multiExecSyncScroll) return;
       if (state.multiExecExcludedIds.has(tab.id)) return;
       const lines = Math.sign(e.deltaY) * 3;
@@ -1421,7 +1464,13 @@ function createTerminalTab(session, skipActivate = false) {
   term.attachCustomKeyEventHandler((e) => {
     if (e.ctrlKey && !e.altKey) {
       const k = e.key.toLowerCase();
-      if (e.key === 'Tab' || (e.shiftKey && e.key === 'Insert') || (!e.shiftKey && (k === 'w' || k === 't' || k === 'f' || k === 'b'))) {
+      if (
+        e.key === 'Tab'
+        || (e.shiftKey && e.key === 'Insert')
+        || (!e.shiftKey && (k === 'w' || k === 't' || k === 'f' || k === 'b'))
+        || e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_' || e.key === '0'
+        || e.code === 'NumpadAdd' || e.code === 'NumpadSubtract' || e.code === 'Numpad0'
+      ) {
         return false;
       }
     }
@@ -1470,8 +1519,19 @@ function createTerminalTab(session, skipActivate = false) {
     fitAddon,
     searchAddon,
     hostEl,
+    baseFontSize: fontSize,
     pendingPrompt: null
   };
+
+  // Per-tab terminal zoom via Ctrl + Mouse Wheel
+  hostEl.addEventListener('wheel', (e) => {
+    if (!e.ctrlKey || e.altKey) return;
+    if (tab.isSftpOnly) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const delta = e.deltaY < 0 ? 1 : (e.deltaY > 0 ? -1 : 0);
+    if (delta) adjustTabFontSize(tab, delta);
+  }, { passive: false });
 
   const launchConnection = () => {
     const cols = term.cols || 100;
@@ -5815,8 +5875,32 @@ function setupEvents() {
     } else if (!e.shiftKey && key === 'b') {
       e.preventDefault();
       toggleSidebar();
+    } else if (
+      e.key === '+' || e.key === '=' || e.code === 'NumpadAdd'
+      || e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract'
+      || e.key === '0' || e.code === 'Numpad0'
+    ) {
+      const hasOpenModal = Boolean(document.querySelector('.modal-backdrop:not(.hidden)'));
+      const activeEl = document.activeElement;
+      const isFormField = activeEl && /^(INPUT|TEXTAREA|SELECT)$/.test(activeEl.tagName) && !activeEl.classList.contains('xterm-helper-textarea');
+      const activeTab = getTab(state.activeTabId);
+      if (!hasOpenModal && !isFormField && activeTab && !activeTab.isSftpOnly) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === '0' || e.code === 'Numpad0') resetTabFontSize(activeTab);
+        else if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') adjustTabFontSize(activeTab, -1);
+        else adjustTabFontSize(activeTab, 1);
+      }
     }
   }, true);
+
+  document.getElementById('btn-status-zoom')?.addEventListener('click', () => {
+    const activeTab = getTab(state.activeTabId);
+    if (activeTab) {
+      resetTabFontSize(activeTab);
+      try { activeTab.term?.focus(); } catch {}
+    }
+  });
 
   window.mobaApi.term.onData(({ tabId, data }) => {
     const tab = getTab(tabId);
@@ -6674,6 +6758,9 @@ function buildCommandPaletteItems() {
     { icon: '&#8862;', title: 'Split: 4 Terminals (2x2 Quad Grid)', sub: 'Four-pane quad grid layout', keywords: 'split quad 4 grid layout', run: () => setSplitMode('quad') },
     { icon: '&#9776;', title: 'Toggle Left Sidebar', sub: 'Ctrl+B • Show or hide Sessions / SFTP / Macros sidebar', keywords: 'sidebar toggle hide show', run: () => toggleSidebar() },
     { icon: '&#128269;', title: 'Find in Terminal', sub: 'Ctrl+F • Search text inside active terminal', keywords: 'find search terminal', run: () => document.getElementById('btn-find')?.click() },
+    { icon: '&#128269;', title: 'Terminal: Zoom In (Ctrl++)', sub: 'Increase font size of active terminal tab', keywords: 'zoom in font size bigger larger terminal', run: () => adjustTabFontSize(getTab(state.activeTabId), 1) },
+    { icon: '&#128269;', title: 'Terminal: Zoom Out (Ctrl+-)', sub: 'Decrease font size of active terminal tab', keywords: 'zoom out font size smaller terminal', run: () => adjustTabFontSize(getTab(state.activeTabId), -1) },
+    { icon: '&#8634;', title: 'Terminal: Reset Zoom (Ctrl+0)', sub: 'Reset active terminal tab font size to default', keywords: 'zoom reset default font size terminal', run: () => resetTabFontSize(getTab(state.activeTabId)) },
     { icon: '&#127912;', title: 'Customize Terminal Colors', sub: 'Open Visual Theme Gallery and live SSH preview', keywords: 'colors theme dracula tokyo nord catppuccin', run: () => openTerminalColorsModal('global') },
     {
       icon: '&#10024;',
@@ -6686,7 +6773,10 @@ function buildCommandPaletteItems() {
     { icon: '&#9881;', title: 'Bulk Edit Sessions...', sub: 'Change compression, colors, keepalive, scrollback and more on many sessions', keywords: 'bulk edit sessions apply all compression keepalive scrollback colors', run: () => openBulkEditModal() },
     { icon: '&#128273;', title: 'Manage Credentials & Passwords', sub: 'Open NovaX Credential Vault', keywords: 'credentials passwords vault master', run: () => openCredentialsModal() },
     { icon: '&#127760;', title: 'Tools: Ping Monitor', sub: 'Live latency chart and packet loss for any host', keywords: 'network ping monitor latency packet loss', run: () => openNetToolsModal('ping') },
+    { icon: '&#128225;', title: 'Tools: Multi-Host Ping Monitor', sub: 'Monitor UP/DOWN status, RTT, and packet loss for many hosts at once', keywords: 'network multi ping monitor dashboard batch hosts status up down', run: () => openNetToolsModal('multiping') },
     { icon: '&#127760;', title: 'Tools: DNS Lookup', sub: 'Resolve A / AAAA / CNAME / MX / NS / TXT records', keywords: 'network dns lookup resolve nslookup', run: () => openNetToolsModal('dns') },
+    { icon: '&#128739;', title: 'Tools: Traceroute', sub: 'Real-time hop-by-hop route tracing with RTT and timeouts', keywords: 'network traceroute tracert hop route latency', run: () => openNetToolsModal('traceroute') },
+    { icon: '&#129518;', title: 'Tools: Subnet / CIDR Calculator', sub: 'Offline IPv4 subnetting, Cisco wildcard mask, ACL/OSPF snippets, and subnet splitter', keywords: 'network subnet cidr wildcard cisco acl ospf mask ip calculator', run: () => openNetToolsModal('subnet') },
     { icon: '&#128190;', title: 'Save Terminal Output...', sub: 'Export current terminal buffer to .log or .txt file', keywords: 'save output export log terminal buffer', run: () => saveTabOutputToFile(state.activeTabId) },
     { icon: '&#9679;', title: 'Toggle Session Logging (Current Tab)', sub: 'Start or stop automatic logging for the active terminal tab', keywords: 'log logging record start stop session', run: () => toggleTabLogging(state.activeTabId) },
     { icon: '&#128203;', title: 'Copy All Terminal Output', sub: 'Copy entire terminal scrollback buffer to clipboard', keywords: 'copy all output buffer terminal', run: () => copyTabAllOutput(state.activeTabId) },
@@ -6886,8 +6976,76 @@ function initSshKeysModalHelpers() {
   initBulkEditHelpers();
 }
 
-// Tools: Ping Monitor & DNS Lookup
+// Tools: Network Tools Suite (Ping Monitor, DNS Lookup, Traceroute, Subnet / CIDR)
 const netPing = { timer: null, running: false, busy: false, sent: 0, lost: 0, samples: [], max: 60 };
+const netMultiPing = { timer: null, running: false, busy: false, runSeq: 0, round: 0, filter: 'all', hosts: [], maxHosts: 64, concurrency: 8 };
+const netTrace = { running: false, runId: null, hops: [], infoLines: [], target: '', unsub: null };
+let netSubnetLastResult = null;
+
+function getActiveTabHost() {
+  const activeTab = state.tabs.find((t) => t.id === state.activeTabId);
+  return String(activeTab?.sessionConfig?.host || '').trim();
+}
+
+function populateNetTargetSelect(selectId) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  sel.innerHTML = '<option value="">-- Custom host --</option>';
+
+  const openTabsWithHost = state.tabs.filter((t) => t.sessionConfig?.host);
+  if (openTabsWithHost.length) {
+    const grp = document.createElement('optgroup');
+    grp.label = 'Open Tabs';
+    for (const t of openTabsWithHost) {
+      const host = String(t.sessionConfig.host).trim();
+      const opt = document.createElement('option');
+      opt.value = host;
+      opt.textContent = `${t.title || host} (${host})${t.id === state.activeTabId ? ' • Active' : ''}`;
+      grp.appendChild(opt);
+    }
+    sel.appendChild(grp);
+  }
+
+  const savedWithHost = state.sessions.filter((s) => s.host);
+  if (savedWithHost.length) {
+    const grp = document.createElement('optgroup');
+    grp.label = 'Saved Sessions';
+    for (const s of savedWithHost) {
+      const host = String(s.host).trim();
+      const opt = document.createElement('option');
+      opt.value = host;
+      opt.textContent = `${s.name} (${host})`;
+      grp.appendChild(opt);
+    }
+    sel.appendChild(grp);
+  }
+}
+
+function getNetTabHostInput(tab) {
+  if (tab === 'ping') return document.getElementById('net-ping-host');
+  if (tab === 'dns') return document.getElementById('net-dns-host');
+  if (tab === 'traceroute') return document.getElementById('net-trace-host');
+  return null;
+}
+
+function pivotNetToolsHost(fromTab, toTab) {
+  const fromInput = getNetTabHostInput(fromTab);
+  const toInput = getNetTabHostInput(toTab);
+  const host = fromInput?.value.trim();
+  if (host && toInput) toInput.value = host;
+  switchNetToolsTab(toTab);
+  setTimeout(() => toInput?.focus(), 20);
+}
+
+function copyTextWithFeedback(text, btn, doneLabel = 'Copied!') {
+  if (!text) return;
+  navigator.clipboard?.writeText(text).then(() => {
+    if (!btn) return;
+    const prev = btn.textContent;
+    btn.textContent = doneLabel;
+    setTimeout(() => { btn.textContent = prev; }, 1200);
+  }).catch(() => {});
+}
 
 function initNetToolsHelpers() {
   const toolsPop = document.getElementById('tools-popover');
@@ -6916,14 +7074,18 @@ function initNetToolsHelpers() {
   document.querySelectorAll('.net-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchNetToolsTab(btn.dataset.netTab));
   });
+  document.querySelectorAll('.net-pivot-btn').forEach((btn) => {
+    btn.addEventListener('click', () => pivotNetToolsHost(btn.dataset.pivotFrom, btn.dataset.pivotTo));
+  });
+
+  // Ping controls
   document.getElementById('btn-net-ping-toggle')?.addEventListener('click', () => {
     if (netPing.running) stopNetPing();
     else startNetPing();
   });
   document.getElementById('btn-net-ping-clear')?.addEventListener('click', resetNetPingStats);
   document.getElementById('net-ping-session')?.addEventListener('change', (e) => {
-    const s = state.sessions.find((x) => x.id === e.target.value);
-    if (s?.host) document.getElementById('net-ping-host').value = s.host;
+    if (e.target.value) document.getElementById('net-ping-host').value = e.target.value;
   });
   document.getElementById('net-ping-host')?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); if (!netPing.running) startNetPing(); }
@@ -6931,37 +7093,691 @@ function initNetToolsHelpers() {
   document.getElementById('net-ping-interval')?.addEventListener('change', () => {
     if (netPing.running) { stopNetPing(); startNetPing(); }
   });
+
+  // DNS controls
   document.getElementById('net-dns-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     await runNetDnsLookup();
   });
+
+  // Multi-Host Ping controls
+  document.getElementById('btn-net-mp-load')?.addEventListener('click', loadMultiPingFromSource);
+  document.getElementById('btn-net-mp-add')?.addEventListener('click', () => addMultiPingFromInput());
+  const mpAddInput = document.getElementById('net-mp-add-input');
+  mpAddInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addMultiPingFromInput(); }
+  });
+  mpAddInput?.addEventListener('paste', (e) => {
+    const pasted = e.clipboardData?.getData('text') || '';
+    if (pasted.includes('\n')) {
+      e.preventDefault();
+      addMultiPingFromText(pasted);
+      mpAddInput.value = '';
+    }
+  });
+  document.getElementById('btn-net-mp-toggle')?.addEventListener('click', () => {
+    if (netMultiPing.running) stopNetMultiPing();
+    else startNetMultiPing();
+  });
+  document.getElementById('net-mp-interval')?.addEventListener('change', () => {
+    if (netMultiPing.running) { stopNetMultiPing(); startNetMultiPing(); }
+  });
+  document.getElementById('btn-net-mp-reset')?.addEventListener('click', resetNetMultiPingStats);
+  document.getElementById('btn-net-mp-clear')?.addEventListener('click', clearNetMultiPingList);
+  document.getElementById('btn-net-mp-copy')?.addEventListener('click', (e) => {
+    const mp = window.NovaXMultiPing;
+    if (!mp || !netMultiPing.hosts.length) return;
+    copyTextWithFeedback(mp.formatMultiPingCsv(netMultiPing.hosts), e.currentTarget);
+  });
+  document.querySelectorAll('.net-mp-filter').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      netMultiPing.filter = btn.dataset.mpFilter || 'all';
+      document.querySelectorAll('.net-mp-filter').forEach((b) => b.classList.toggle('active', b === btn));
+      renderNetMultiPingTable();
+    });
+  });
+
+  // Traceroute controls
+  document.getElementById('net-trace-session')?.addEventListener('change', (e) => {
+    if (e.target.value) document.getElementById('net-trace-host').value = e.target.value;
+  });
+  document.getElementById('net-trace-host')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); if (!netTrace.running) startNetTraceroute(); }
+  });
+  document.getElementById('btn-net-trace-toggle')?.addEventListener('click', () => {
+    if (netTrace.running) stopNetTraceroute();
+    else startNetTraceroute();
+  });
+  document.getElementById('btn-net-trace-clear')?.addEventListener('click', clearNetTraceroute);
+  document.getElementById('btn-net-trace-copy')?.addEventListener('click', (e) => {
+    copyNetTracerouteResult(e.currentTarget);
+  });
+  if (!netTrace.unsub && window.mobaApi?.netTools?.onTracerouteEvent) {
+    netTrace.unsub = window.mobaApi.netTools.onTracerouteEvent(handleNetTracerouteEvent);
+  }
+
+  // Subnet / CIDR Calculator controls
+  const cidrSel = document.getElementById('net-sub-cidr');
+  if (cidrSel && !cidrSel.options.length) {
+    for (let p = 32; p >= 0; p--) {
+      const opt = document.createElement('option');
+      opt.value = String(p);
+      opt.textContent = `/${p}`;
+      if (p === 24) opt.selected = true;
+      cidrSel.appendChild(opt);
+    }
+  }
+  document.getElementById('net-sub-input')?.addEventListener('input', () => updateNetSubnetCalc('input'));
+  cidrSel?.addEventListener('change', () => updateNetSubnetCalc('cidr'));
+  document.getElementById('net-sub-mask')?.addEventListener('input', () => updateNetSubnetCalc('mask'));
+  document.querySelectorAll('.net-cidr-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (cidrSel) cidrSel.value = btn.dataset.cidr;
+      updateNetSubnetCalc('cidr');
+    });
+  });
+  document.getElementById('net-sub-split-prefix')?.addEventListener('change', renderNetSubnetSplit);
+  updateNetSubnetCalc('input');
 }
 
 function switchNetToolsTab(name = 'ping') {
   document.querySelectorAll('.net-tab').forEach((b) => b.classList.toggle('active', b.dataset.netTab === name));
   document.querySelectorAll('.net-pane').forEach((p) => p.classList.toggle('active', p.id === `net-pane-${name}`));
+  if (name === 'subnet') updateNetSubnetCalc('input');
 }
 
 function openNetToolsModal(tab = 'ping') {
-  const sel = document.getElementById('net-ping-session');
-  if (sel) {
-    sel.innerHTML = '<option value="">-- Custom host --</option>';
-    for (const s of state.sessions.filter((x) => x.host)) {
-      const opt = document.createElement('option');
-      opt.value = s.id;
-      opt.textContent = `${s.name} (${s.host})`;
-      sel.appendChild(opt);
-    }
+  const targetTab = typeof tab === 'string' ? tab : 'ping';
+  populateNetTargetSelect('net-ping-session');
+  populateNetTargetSelect('net-trace-session');
+  populateMultiPingSourceSelect();
+
+  const activeHost = getActiveTabHost();
+  if (activeHost) {
+    const tabInput = getNetTabHostInput(targetTab);
+    if (tabInput && !tabInput.value.trim()) tabInput.value = activeHost;
   }
-  switchNetToolsTab(typeof tab === 'string' ? tab : 'ping');
+
+  switchNetToolsTab(targetTab);
   document.getElementById('net-tools-modal')?.classList.remove('hidden');
-  drawNetPingChart();
-  setTimeout(() => document.getElementById('net-ping-host')?.focus(), 20);
+  if (targetTab === 'ping') drawNetPingChart();
+  if (targetTab === 'multiping') renderNetMultiPingTable();
+
+  const focusMap = {
+    ping: 'net-ping-host',
+    multiping: 'net-mp-add-input',
+    dns: 'net-dns-host',
+    traceroute: 'net-trace-host',
+    subnet: 'net-sub-input'
+  };
+  setTimeout(() => document.getElementById(focusMap[targetTab] || 'net-ping-host')?.focus(), 20);
 }
 
 function closeNetToolsModal() {
   stopNetPing();
+  stopNetMultiPing();
+  stopNetTraceroute();
   document.getElementById('net-tools-modal')?.classList.add('hidden');
+}
+
+// --- Multi-Host Ping Monitor ---
+function populateMultiPingSourceSelect() {
+  const sel = document.getElementById('net-mp-source');
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = '';
+  const addOpt = (val, text) => {
+    const o = document.createElement('option');
+    o.value = val;
+    o.textContent = text;
+    sel.appendChild(o);
+  };
+  const allWithHost = state.sessions.filter((s) => s.host);
+  const openWithHost = state.tabs.filter((t) => t.sessionConfig?.host);
+  addOpt('all-sessions', `All Saved Sessions (${allWithHost.length})`);
+  addOpt('open-tabs', `Open Tabs (${openWithHost.length})`);
+
+  const folders = [...new Set(allWithHost.map((s) => s.folder || 'Default'))].sort((a, b) => a.localeCompare(b));
+  for (const f of folders) {
+    const cnt = allWithHost.filter((s) => (s.folder || 'Default') === f).length;
+    addOpt(`folder:${f}`, `Folder: ${f} (${cnt})`);
+  }
+  if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
+}
+
+function addMultiPingItems(items) {
+  const mp = window.NovaXMultiPing;
+  if (!mp || !Array.isArray(items)) return;
+  const existing = new Set(netMultiPing.hosts.map((h) => h.host.toLowerCase()));
+  for (const item of items) {
+    if (netMultiPing.hosts.length >= netMultiPing.maxHosts) break;
+    const host = String(item.host || '').trim();
+    if (!host) continue;
+    const key = host.toLowerCase();
+    if (existing.has(key)) continue;
+    existing.add(key);
+    netMultiPing.hosts.push(mp.createHostState(item));
+  }
+  renderNetMultiPingTable();
+}
+
+function loadMultiPingFromSource() {
+  const val = document.getElementById('net-mp-source')?.value || 'all-sessions';
+  let items = [];
+  if (val === 'all-sessions') {
+    items = state.sessions.filter((s) => s.host).map((s) => ({ host: s.host, label: s.name, sessionId: s.id }));
+  } else if (val === 'open-tabs') {
+    items = state.tabs.filter((t) => t.sessionConfig?.host).map((t) => ({
+      host: t.sessionConfig.host,
+      label: t.title || t.sessionConfig.host,
+      sessionId: t.sessionConfig?.id || ''
+    }));
+  } else if (val.startsWith('folder:')) {
+    const folder = val.slice(7);
+    items = state.sessions
+      .filter((s) => s.host && (s.folder || 'Default') === folder)
+      .map((s) => ({ host: s.host, label: s.name, sessionId: s.id }));
+  }
+  addMultiPingItems(items);
+}
+
+function addMultiPingFromText(text) {
+  const mp = window.NovaXMultiPing;
+  if (!mp) return;
+  const remaining = Math.max(0, netMultiPing.maxHosts - netMultiPing.hosts.length);
+  if (!remaining) return;
+  const parsed = mp.parseHostList(text, remaining);
+  addMultiPingItems(parsed);
+}
+
+function addMultiPingFromInput() {
+  const inp = document.getElementById('net-mp-add-input');
+  if (!inp) return;
+  const text = inp.value.trim();
+  if (!text) return;
+  addMultiPingFromText(text);
+  inp.value = '';
+}
+
+function setMultiPingAlert(text, kind = '') {
+  const el = document.getElementById('net-mp-alert');
+  if (!el) return;
+  if (!text) {
+    el.className = 'net-mp-alert hidden';
+    el.textContent = '';
+    return;
+  }
+  el.className = `net-mp-alert ${kind}`.trim();
+  el.textContent = text;
+}
+
+function resetNetMultiPingStats() {
+  const mp = window.NovaXMultiPing;
+  netMultiPing.round = 0;
+  netMultiPing.hosts = netMultiPing.hosts.map((h) => mp.createHostState({ host: h.host, label: h.label, sessionId: h.sessionId }));
+  setMultiPingAlert('');
+  renderNetMultiPingTable();
+}
+
+function clearNetMultiPingList() {
+  stopNetMultiPing();
+  netMultiPing.round = 0;
+  netMultiPing.hosts = [];
+  setMultiPingAlert('');
+  renderNetMultiPingTable();
+}
+
+function renderNetMultiPingTable() {
+  const tbody = document.getElementById('net-mp-tbody');
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+  const upCount = netMultiPing.hosts.filter((h) => h.status === 'up').length;
+  const downCount = netMultiPing.hosts.filter((h) => h.status === 'down').length;
+  set('net-mp-st-total', netMultiPing.hosts.length);
+  set('net-mp-st-up', upCount);
+  set('net-mp-st-down', downCount);
+  set('net-mp-st-round', netMultiPing.round);
+
+  if (!tbody) return;
+  const visible = netMultiPing.hosts.filter((h) => {
+    if (netMultiPing.filter === 'up') return h.status === 'up';
+    if (netMultiPing.filter === 'down') return h.status === 'down';
+    return true;
+  });
+
+  if (!visible.length) {
+    const msg = netMultiPing.hosts.length
+      ? `No hosts match filter "${netMultiPing.filter.toUpperCase()}".`
+      : 'Load a folder/sessions or add hosts above, then click Start. (Double-click a saved session row to connect)';
+    tbody.innerHTML = `<tr><td colspan="7" class="net-table-empty">${escapeHtmlSafe(msg)}</td></tr>`;
+    return;
+  }
+
+  const now = Date.now();
+  tbody.innerHTML = visible.map((h) => {
+    const isFreshFlip = h.lastChangedAt && (now - h.lastChangedAt) < 5000;
+    const rowCls = [
+      h.sessionId ? 'net-mp-row-session' : '',
+      isFreshFlip && h.lastTransition === 'up->down' ? 'net-mp-row-flash-down' : '',
+      isFreshFlip && h.lastTransition === 'down->up' ? 'net-mp-row-flash-up' : ''
+    ].filter(Boolean).join(' ');
+    const badge = h.status === 'up'
+      ? '<span class="net-badge net-badge-ok">UP</span>'
+      : h.status === 'down'
+        ? '<span class="net-badge net-badge-timeout">DOWN</span>'
+        : '<span class="net-badge net-badge-wait">WAIT</span>';
+    const lastTxt = h.lastMs !== null ? `${h.lastMs} ms` : (h.status === 'down' ? 'timeout' : '-');
+    const avgTxt = h.avgMs !== null ? `${h.avgMs} ms` : '-';
+    const minMaxTxt = h.minMs !== null ? `${h.minMs} / ${h.maxMs}` : '-';
+    const lossTxt = h.sent ? `${h.lost}/${h.sent} (${h.lossPct}%)` : '-';
+    const nameHtml = h.label && h.label !== h.host
+      ? `<span>${escapeHtmlSafe(h.label)}</span><span class="net-hop-host">${escapeHtmlSafe(h.host)}</span>`
+      : `<span>${escapeHtmlSafe(h.host)}</span>`;
+    const connBtn = h.sessionId
+      ? `<button type="button" class="mini-btn net-mp-connect" data-mp-sid="${escapeHtmlSafe(h.sessionId)}" title="Open session">SSH</button>`
+      : '';
+    return `<tr class="${rowCls}" data-mp-host="${escapeHtmlSafe(h.host)}" data-mp-sid="${escapeHtmlSafe(h.sessionId || '')}">
+      <td>${nameHtml}</td>
+      <td>${badge}</td>
+      <td>${escapeHtmlSafe(lastTxt)}</td>
+      <td>${escapeHtmlSafe(avgTxt)}</td>
+      <td>${escapeHtmlSafe(minMaxTxt)}</td>
+      <td>${escapeHtmlSafe(lossTxt)}</td>
+      <td><div class="net-mp-actions">
+        ${connBtn}
+        <button type="button" class="mini-btn net-mp-trace" data-mp-host="${escapeHtmlSafe(h.host)}" title="Send to Traceroute">Trace</button>
+        <button type="button" class="mini-btn net-mp-del" data-mp-host="${escapeHtmlSafe(h.host)}" title="Remove">x</button>
+      </div></td>
+    </tr>`;
+  }).join('');
+
+  tbody.querySelectorAll('.net-mp-row-session').forEach((tr) => {
+    tr.addEventListener('dblclick', () => {
+      const sid = tr.dataset.mpSid;
+      const sess = state.sessions.find((s) => s.id === sid);
+      if (sess) {
+        closeNetToolsModal();
+        createTerminalTab(sess);
+      }
+    });
+  });
+  tbody.querySelectorAll('.net-mp-connect').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const sess = state.sessions.find((s) => s.id === btn.dataset.mpSid);
+      if (sess) {
+        closeNetToolsModal();
+        createTerminalTab(sess);
+      }
+    });
+  });
+  tbody.querySelectorAll('.net-mp-trace').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const host = btn.dataset.mpHost;
+      const trInput = document.getElementById('net-trace-host');
+      if (host && trInput) trInput.value = host;
+      switchNetToolsTab('traceroute');
+      setTimeout(() => trInput?.focus(), 20);
+    });
+  });
+  tbody.querySelectorAll('.net-mp-del').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const host = btn.dataset.mpHost;
+      netMultiPing.hosts = netMultiPing.hosts.filter((h) => h.host !== host);
+      renderNetMultiPingTable();
+    });
+  });
+}
+
+async function runNetMultiPingRound() {
+  if (!netMultiPing.running || netMultiPing.busy || !netMultiPing.hosts.length) return;
+  const mp = window.NovaXMultiPing;
+  if (!mp) return;
+  netMultiPing.busy = true;
+  const mySeq = netMultiPing.runSeq;
+  netMultiPing.round += 1;
+  const snapshot = [...netMultiPing.hosts];
+  let idx = 0;
+
+  const worker = async () => {
+    while (idx < snapshot.length && netMultiPing.running && netMultiPing.runSeq === mySeq) {
+      const row = snapshot[idx++];
+      if (!row) continue;
+      let res;
+      try {
+        res = await window.mobaApi.netTools.ping(row.host, 2000);
+      } catch (err) {
+        res = { ok: false, alive: false, error: err?.message || 'Ping failed' };
+      }
+      if (!netMultiPing.running || netMultiPing.runSeq !== mySeq) return;
+      const { transition } = mp.applyPingSample(row, res?.ok ? res : { alive: false, error: res?.error || 'Error' });
+      if (transition) {
+        const t = new Date().toLocaleTimeString();
+        const name = row.label || row.host;
+        if (transition === 'up->down') {
+          setMultiPingAlert(`[${t}] ${name} (${row.host}) UP -> DOWN`, 'down');
+        } else {
+          setMultiPingAlert(`[${t}] ${name} (${row.host}) DOWN -> UP`, 'up');
+        }
+      }
+      renderNetMultiPingTable();
+    }
+  };
+
+  const workers = [];
+  const count = Math.min(netMultiPing.concurrency, snapshot.length);
+  for (let i = 0; i < count; i++) workers.push(worker());
+  await Promise.all(workers);
+  if (netMultiPing.runSeq === mySeq) netMultiPing.busy = false;
+}
+
+function startNetMultiPing() {
+  if (!netMultiPing.hosts.length) {
+    loadMultiPingFromSource();
+    if (!netMultiPing.hosts.length) {
+      document.getElementById('net-mp-add-input')?.focus();
+      return;
+    }
+  }
+  netMultiPing.runSeq += 1;
+  netMultiPing.running = true;
+  netMultiPing.busy = false;
+  const btn = document.getElementById('btn-net-mp-toggle');
+  if (btn) btn.innerHTML = '&#9632; Stop';
+  const every = Number(document.getElementById('net-mp-interval')?.value) || 2000;
+  runNetMultiPingRound();
+  netMultiPing.timer = setInterval(runNetMultiPingRound, every);
+}
+
+function stopNetMultiPing() {
+  netMultiPing.running = false;
+  netMultiPing.busy = false;
+  netMultiPing.runSeq += 1;
+  if (netMultiPing.timer) clearInterval(netMultiPing.timer);
+  netMultiPing.timer = null;
+  const btn = document.getElementById('btn-net-mp-toggle');
+  if (btn) btn.innerHTML = '&#9654; Start';
+}
+
+// --- Traceroute ---
+function setNetTraceStatus(text, kind = '') {
+  const el = document.getElementById('net-trace-status');
+  if (!el) return;
+  el.className = `net-trace-status ${kind}`.trim();
+  el.textContent = text;
+}
+
+function setNetTraceRunningUi(running) {
+  netTrace.running = running;
+  const btn = document.getElementById('btn-net-trace-toggle');
+  if (btn) btn.innerHTML = running ? '&#9632; Stop' : '&#9654; Start';
+}
+
+function renderNetTraceRows() {
+  const tbody = document.getElementById('net-trace-tbody');
+  if (!tbody) return;
+  if (!netTrace.hops.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="net-table-empty">No hops yet.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = netTrace.hops.map((h) => {
+    const hostDisplay = h.timedOut
+      ? '<span class="net-log-err">* (Request timed out)</span>'
+      : h.hostname
+        ? `<span>${escapeHtmlSafe(h.ip)}</span><span class="net-hop-host">${escapeHtmlSafe(h.hostname)}</span>`
+        : `<span>${escapeHtmlSafe(h.ip)}</span>`;
+    const badge = h.timedOut
+      ? '<span class="net-badge net-badge-timeout">TIMEOUT *</span>'
+      : h.partial
+        ? '<span class="net-badge net-badge-partial">PARTIAL</span>'
+        : '<span class="net-badge net-badge-ok">OK</span>';
+    return `<tr>
+      <td>${escapeHtmlSafe(String(h.hop))}</td>
+      <td>${hostDisplay}</td>
+      <td>${escapeHtmlSafe(h.rtt1)}</td>
+      <td>${escapeHtmlSafe(h.rtt2)}</td>
+      <td>${escapeHtmlSafe(h.rtt3)}</td>
+      <td>${badge}</td>
+    </tr>`;
+  }).join('');
+  const wrap = tbody.closest('.net-table-wrap');
+  if (wrap) wrap.scrollTop = wrap.scrollHeight;
+}
+
+function clearNetTraceroute() {
+  netTrace.hops = [];
+  netTrace.infoLines = [];
+  renderNetTraceRows();
+  if (!netTrace.running) setNetTraceStatus('Ready. Enter a host or IP and click Start.');
+}
+
+async function startNetTraceroute() {
+  const host = document.getElementById('net-trace-host')?.value.trim();
+  if (!host) {
+    document.getElementById('net-trace-host')?.focus();
+    return;
+  }
+  const maxHops = Number(document.getElementById('net-trace-maxhops')?.value) || 30;
+  const timeoutMs = Number(document.getElementById('net-trace-timeout')?.value) || 2000;
+  const resolveHostnames = Boolean(document.getElementById('net-trace-resolve')?.checked);
+
+  netTrace.hops = [];
+  netTrace.infoLines = [];
+  netTrace.target = host;
+  renderNetTraceRows();
+  setNetTraceRunningUi(true);
+  setNetTraceStatus(`Tracing route to ${host} (max ${maxHops} hops, ${resolveHostnames ? 'DNS resolve on' : '-d fast mode'})...`, 'running');
+
+  const res = await window.mobaApi.netTools.tracerouteStart({ host, maxHops, timeoutMs, resolveHostnames });
+  if (!res?.ok) {
+    setNetTraceRunningUi(false);
+    setNetTraceStatus(res?.error || 'Failed to start traceroute.', 'err');
+    return;
+  }
+  netTrace.runId = res.runId;
+}
+
+async function stopNetTraceroute() {
+  if (!netTrace.running && !netTrace.runId) return;
+  const runId = netTrace.runId;
+  setNetTraceRunningUi(false);
+  if (runId) {
+    try { await window.mobaApi.netTools.tracerouteStop(runId); } catch {}
+  }
+  setNetTraceStatus(`Stopped after ${netTrace.hops.length} hop(s).`);
+}
+
+function handleNetTracerouteEvent(payload) {
+  if (!payload || !netTrace.runId || payload.runId !== netTrace.runId) return;
+  if (payload.type === 'hop' && payload.hop) {
+    netTrace.hops.push(payload.hop);
+    renderNetTraceRows();
+    setNetTraceStatus(`Tracing ${netTrace.target} — ${netTrace.hops.length} hop(s) received...`, 'running');
+  } else if (payload.type === 'info' && payload.text) {
+    netTrace.infoLines.push(payload.text);
+    if (netTrace.running && !netTrace.hops.length) {
+      setNetTraceStatus(payload.text, 'running');
+    }
+  } else if (payload.type === 'error') {
+    setNetTraceRunningUi(false);
+    setNetTraceStatus(payload.error || 'Traceroute error.', 'err');
+  } else if (payload.type === 'done') {
+    setNetTraceRunningUi(false);
+    if (payload.stopped) {
+      setNetTraceStatus(`Stopped after ${netTrace.hops.length} hop(s).`);
+    } else if (!netTrace.hops.length && netTrace.infoLines.length) {
+      setNetTraceStatus(netTrace.infoLines[netTrace.infoLines.length - 1], payload.code ? 'err' : '');
+    } else {
+      setNetTraceStatus(`Trace complete to ${netTrace.target} (${netTrace.hops.length} hop(s)).`);
+    }
+  }
+}
+
+function copyNetTracerouteResult(btn) {
+  if (!netTrace.hops.length && !netTrace.infoLines.length) return;
+  const header = `Traceroute to ${netTrace.target || 'target'}\nHop\tIP / Host\tRTT 1\tRTT 2\tRTT 3\tStatus`;
+  const rows = netTrace.hops.map((h) => {
+    const dest = h.timedOut ? '*' : (h.hostname ? `${h.ip} (${h.hostname})` : h.ip);
+    const st = h.timedOut ? 'TIMEOUT' : (h.partial ? 'PARTIAL' : 'OK');
+    return `${h.hop}\t${dest}\t${h.rtt1}\t${h.rtt2}\t${h.rtt3}\t${st}`;
+  });
+  copyTextWithFeedback([header, ...rows].join('\n'), btn);
+}
+
+// --- Subnet / CIDR & Cisco Wildcard Calculator ---
+function updateNetSubnetCalc(source = 'input') {
+  const calc = window.NovaXSubnetCalc;
+  if (!calc) return;
+  const inputEl = document.getElementById('net-sub-input');
+  const cidrEl = document.getElementById('net-sub-cidr');
+  const maskEl = document.getElementById('net-sub-mask');
+  const errEl = document.getElementById('net-sub-error');
+  if (!inputEl || !cidrEl || !maskEl) return;
+
+  let raw = inputEl.value.trim();
+  let ipOnly = raw.includes('/') ? raw.slice(0, raw.indexOf('/')).trim() : raw;
+  let res;
+
+  if (source === 'cidr') {
+    const p = Number(cidrEl.value);
+    if (ipOnly) inputEl.value = `${ipOnly}/${p}`;
+    res = calc.calculateSubnet(ipOnly || '192.168.10.25', p);
+    if (res.ok) maskEl.value = res.mask;
+  } else if (source === 'mask') {
+    const p = calc.maskToCidr(maskEl.value.trim());
+    if (p === null) {
+      res = { ok: false, error: 'Invalid subnet mask (bits must be contiguous).' };
+    } else {
+      cidrEl.value = String(p);
+      if (ipOnly) inputEl.value = `${ipOnly}/${p}`;
+      res = calc.calculateSubnet(ipOnly || '192.168.10.25', p);
+    }
+  } else {
+    res = calc.calculateSubnet(raw, cidrEl.value);
+    if (res.ok) {
+      cidrEl.value = String(res.prefix);
+      maskEl.value = res.mask;
+    }
+  }
+
+  if (!res?.ok) {
+    netSubnetLastResult = null;
+    if (errEl) {
+      errEl.textContent = res?.error || 'Invalid input.';
+      errEl.classList.remove('hidden');
+    }
+    return;
+  }
+
+  if (errEl) errEl.classList.add('hidden');
+  netSubnetLastResult = res;
+
+  const grid = document.getElementById('net-sub-grid');
+  if (grid) {
+    const cards = [
+      { lbl: 'Network Address', val: `${res.network}/${res.prefix}` },
+      { lbl: 'Broadcast Address', val: res.broadcast },
+      { lbl: 'Usable Host Range', val: res.usableRange },
+      { lbl: 'Usable Hosts', val: res.usableHosts.toLocaleString() },
+      { lbl: 'Subnet Mask', val: res.mask },
+      { lbl: 'Cisco Wildcard Mask', val: res.wildcard, highlight: true },
+      { lbl: 'Total Addresses', val: res.totalAddresses.toLocaleString() },
+      { lbl: 'IP Scope', val: res.scope }
+    ];
+    grid.innerHTML = cards.map((c) => `
+      <div class="net-sub-card${c.highlight ? ' highlight' : ''}">
+        <span class="net-sub-lbl">${escapeHtmlSafe(c.lbl)}</span>
+        <span class="net-sub-val">${escapeHtmlSafe(c.val)}</span>
+      </div>`).join('');
+  }
+
+  const snipWrap = document.getElementById('net-sub-snippets');
+  if (snipWrap) {
+    const items = [
+      { tag: 'OSPF Network', code: res.snippets.ospf },
+      { tag: 'Cisco ACL (Std)', code: res.snippets.aclStd },
+      { tag: 'Cisco ACL (Ext)', code: res.snippets.aclExt },
+      { tag: 'Static Route', code: res.snippets.staticRoute },
+      { tag: 'Interface IP', code: res.snippets.iface }
+    ];
+    snipWrap.innerHTML = items.map((item, i) => `
+      <div class="net-cisco-row">
+        <span class="net-cisco-tag">${escapeHtmlSafe(item.tag)}</span>
+        <code class="net-cisco-code">${escapeHtmlSafe(item.code)}</code>
+        <button type="button" class="mini-btn net-cisco-copy" data-snip-idx="${i}">Copy</button>
+      </div>`).join('');
+    snipWrap.querySelectorAll('.net-cisco-copy').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.snipIdx);
+        copyTextWithFeedback(items[idx]?.code || '', btn);
+      });
+    });
+  }
+
+  // Populate target split prefix options (n+1 .. 32)
+  const splitSel = document.getElementById('net-sub-split-prefix');
+  if (splitSel) {
+    const prevVal = Number(splitSel.value);
+    splitSel.innerHTML = '';
+    if (res.prefix >= 32) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Cannot split /32';
+      splitSel.appendChild(opt);
+      splitSel.disabled = true;
+    } else {
+      splitSel.disabled = false;
+      const defaultTarget = Math.min(res.prefix + 2, 32);
+      const chosen = (prevVal > res.prefix && prevVal <= 32) ? prevVal : defaultTarget;
+      for (let t = res.prefix + 1; t <= 32; t++) {
+        const count = Math.pow(2, t - res.prefix);
+        const opt = document.createElement('option');
+        opt.value = String(t);
+        opt.textContent = `/${t} (${count.toLocaleString()} subnets)`;
+        if (t === chosen) opt.selected = true;
+        splitSel.appendChild(opt);
+      }
+    }
+  }
+  renderNetSubnetSplit();
+}
+
+function renderNetSubnetSplit() {
+  const calc = window.NovaXSubnetCalc;
+  const tbody = document.getElementById('net-sub-split-tbody');
+  const summary = document.getElementById('net-sub-split-summary');
+  const splitSel = document.getElementById('net-sub-split-prefix');
+  if (!calc || !tbody || !splitSel) return;
+
+  if (!netSubnetLastResult || netSubnetLastResult.prefix >= 32 || !splitSel.value) {
+    if (summary) summary.textContent = '';
+    tbody.innerHTML = '<tr><td colspan="5" class="net-table-empty">Prefix /32 cannot be subdivided.</td></tr>';
+    return;
+  }
+
+  const targetPrefix = Number(splitSel.value);
+  const split = calc.splitSubnets(netSubnetLastResult.networkInt, netSubnetLastResult.prefix, targetPrefix, 256);
+  if (!split.ok) {
+    if (summary) summary.textContent = split.error;
+    tbody.innerHTML = '';
+    return;
+  }
+
+  if (summary) {
+    summary.textContent = split.truncated
+      ? `Showing first ${split.rows.length} of ${split.totalSubnets.toLocaleString()} subnets`
+      : `${split.totalSubnets.toLocaleString()} subnet(s)`;
+  }
+
+  tbody.innerHTML = split.rows.map((r) => `
+    <tr>
+      <td>${r.index}</td>
+      <td>${escapeHtmlSafe(r.cidr)}</td>
+      <td>${escapeHtmlSafe(r.usableRange)}</td>
+      <td>${escapeHtmlSafe(r.broadcast)}</td>
+      <td>${r.usableHosts.toLocaleString()}</td>
+    </tr>`).join('');
 }
 
 function resetNetPingStats() {
