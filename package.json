@@ -10,6 +10,8 @@
   "scripts": {
     "start": "electron .",
     "icon:gen": "node scripts/generate-icon.js",
+    "shortcut:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/manage-shortcut.ps1 -Action install",
+    "shortcut:remove": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/manage-shortcut.ps1 -Action remove",
     "build:portable": "node --use-system-ca ./node_modules/electron-builder/cli.js --win portable --x64",
     "test:smoke": "node scripts/smoke-check.js"
   },

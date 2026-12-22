@@ -14,7 +14,8 @@
   - **SSH Tunneling** manager (Local `-L`, Remote `-R`, Dynamic SOCKS5 `-D`)
   - **Macros** sidebar & **Quick Command Palette** (`Ctrl+K`)
   - **Remote Monitoring** bar (CPU, RAM, Network, Uptime, Disks) for SSH sessions
-  - Customizable terminal color themes (`.json`, `.ini`, `.xres` import / `.json` export), syntax highlighting, search (`Ctrl+F`), Copy-on-Select, and automatic session logging
+  - **Network Tools Suite:** **Ping Monitor**, **Multi-Ping** (concurrent host monitoring with CSV export), **Traceroute** (live hop-by-hop trace), **DNS Lookup**, and **Subnet / CIDR & Cisco Wildcard Calculator** (with 1-click Cisco CLI snippets and subnet splitting)
+  - Customizable terminal color themes (`.json`, `.ini`, `.xres` import / `.json` export), **Custom Keyword Highlighting** (editable rule sets, built-in Network/Cisco & Linux/Logs presets, SecureCRT `.ini` import/export, per-session overrides, and live preview), search (`Ctrl+F`), Copy-on-Select, and automatic session logging
 - **Portable & Encrypted Storage:**
   - Single-file Windows portable build (`NovaX_Portable_<version>.exe`)
   - Stores settings, sessions, credentials, and `known_hosts` in a single `NovaX.ini` file alongside the executable
@@ -32,6 +33,20 @@
 ```bash
 npm install
 npm start
+```
+
+### Windows Start Menu Shortcut (Launch Latest Source Directly)
+
+Create a Start Menu shortcut that launches the latest local source directly via Electron (no console window, supports pinning to Taskbar, and reuses `%APPDATA%\NovaX\NovaX.ini`):
+
+```bash
+npm run shortcut:install
+```
+
+To remove the Start Menu shortcut:
+
+```bash
+npm run shortcut:remove
 ```
 
 ### Smoke Test
