@@ -18,7 +18,9 @@ jobs:
   build-portable:
     name: Build & Verify Windows Portable (.exe)
     runs-on: windows-latest
-    shell: pwsh
+    defaults:
+      run:
+        shell: pwsh
 
     steps:
       - name: Checkout repository
