@@ -4355,13 +4355,13 @@ function renderSidebarVault() {
           </div>
           <div class="sb-vault-card-user">${escapeHtmlSafe(userText)}</div>
           <div class="sb-vault-card-actions">
-            ${entry.password ? `<button type="button" class="sb-vault-act-btn pw btn-sb-copy-pw" title="Copy password (auto-clears in 60s)">
-              <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="8" r="2.7"/><path d="M8.2 8H14M11.5 8v2.2M13.5 8v1.6"/></svg>
-              <span>Password</span>
-            </button>` : ''}
             ${entry.username ? `<button type="button" class="sb-vault-act-btn user btn-sb-copy-user" title="Copy username">
               <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.2" r="2.4"/><path d="M3.2 13.4c.7-2.2 2.5-3.4 4.8-3.4s4.1 1.2 4.8 3.4"/></svg>
               <span>User</span>
+            </button>` : ''}
+            ${entry.password ? `<button type="button" class="sb-vault-act-btn pw btn-sb-copy-pw" title="Copy password (auto-clears in 60s)">
+              <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="8" r="2.7"/><path d="M8.2 8H14M11.5 8v2.2M13.5 8v1.6"/></svg>
+              <span>Password</span>
             </button>` : ''}
             ${entry.password || entry.username ? `<button type="button" class="sb-vault-act-btn type btn-sb-type-pw" title="Auto-login (User + Password + Enter) or type password into active terminal">
               <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5L6.5 8l-4 3.5M8.5 11.5h5"/></svg>
