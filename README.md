@@ -1,7 +1,7 @@
 <div align="center">
   <img src="build/icon.png" alt="NovaX Logo" width="84" />
   <h1>NovaX</h1>
-  <p><strong>Portable multi-tabbed Terminal, SSH, Telnet &amp; SFTP client for Windows</strong><br />with Custom Keyword Highlighting and Network Tools Suite</p>
+  <p><strong>Portable multi-tabbed Terminal, SSH, Telnet &amp; SFTP client for Windows</strong><br />with Password Vault, Custom Keyword Highlighting, and Network Tools Suite</p>
 
   <p>
     <a href="https://github.com/KTBoom/NovaX/actions/workflows/ci.yml">
@@ -51,15 +51,16 @@
   - 4-mode split terminal view (Single, 2-Vertical, 2-Horizontal, 2x2 Quad Grid)
   - **MultiExec** mode to broadcast commands to all open terminals
   - Session Manager with nested folders, Quick Connect, Bulk Edit, custom device icons, SecureCRT `.xml` import, and `.json` import/export
-  - **SSH Tunneling** manager (Local `-L`, Remote `-R`, Dynamic SOCKS5 `-D`) & **SSH Key Generator / One-Click Deploy**
-  - **Macros** sidebar & **Quick Command Palette** (`Ctrl+K`)
+  - **SSH Tunneling** manager (Local `-L`, Remote `-R`, Dynamic SOCKS5 `-D`) with inherited Proxy / multi-hop Jump Hosts &amp; Auto-Reconnect on drop, plus **SSH Key Generator / One-Click Deploy**
+  - **KeePass-Style Password Vault** (3-column Vault manager + Left Sidebar `Vault` tab) with nested groups, Favorites, Password Generator, **60s Auto-Clear clipboard** (excluded from Windows `Win+V` Clipboard History), **Smart Auto-Login (`>_ Type`)** directly to the active terminal, JSON import/export, and `Ctrl+K` quick-copy
+  - **Macros** sidebar &amp; **Quick Command Palette** (`Ctrl+K`)
   - **Remote Monitoring** bar (CPU, RAM, Network, Uptime, Disks) for SSH sessions
-  - **Network Tools Suite:** **Ping Monitor**, **Multi-Ping** (concurrent host monitoring with CSV export), **Traceroute** (live hop-by-hop trace), **DNS Lookup**, and **Subnet / CIDR & Cisco Wildcard Calculator** (with 1-click Cisco CLI snippets and subnet splitting)
-  - Customizable terminal color themes (`.json`, `.ini`, `.xres` import / `.json` export), **Custom Keyword Highlighting** (editable rule sets, built-in Network/Cisco & Linux/Logs presets, SecureCRT `.ini` import/export, per-session overrides, and live preview), search (`Ctrl+F`), Copy-on-Select, and automatic session logging
-- **Portable & Encrypted Storage:**
+  - **Network Tools Suite:** **Ping Monitor**, **Multi-Ping** (concurrent host monitoring with CSV export), **Traceroute** (live hop-by-hop trace), **DNS Lookup**, and **Subnet / CIDR &amp; Cisco Wildcard Calculator** (with 1-click Cisco CLI snippets and subnet splitting)
+  - GPU-accelerated terminal rendering (**WebGL** with automatic DOM fallback + **Unicode 11**), customizable terminal color themes (`.json`, `.ini`, `.xres` import / `.json` export), **Custom Keyword Highlighting** (editable rule sets, built-in Network/Cisco &amp; Linux/Logs presets, SecureCRT `.ini` import/export, per-session overrides, and live preview), search (`Ctrl+F`), Copy-on-Select, and automatic session logging
+- **Portable &amp; Encrypted Storage:**
   - Single-file Windows portable build (`NovaX_Portable_<version>.exe`) with built-in GitHub Releases update checker
   - Stores settings, sessions, highlight rules, credentials, and `known_hosts` in a single `NovaX.ini` file alongside the executable
-  - Automatic AES-256-GCM credential encryption with optional Master Password (`scrypt` + `AES-256-GCM`) and SSH Host Key verification (`known_hosts`)
+  - Mandatory Master Password (`scrypt N=131072` + `AES-256-GCM`) for Password Vault with unlock throttling, **Lock Now** &amp; idle **Auto-Lock**, strict Electron CSP, and SSH Host Key verification (`known_hosts`)
 
 ## Getting Started
 

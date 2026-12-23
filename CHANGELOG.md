@@ -4,6 +4,21 @@ All notable changes to **NovaX** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-23
+
+### Added
+- **KeePass-Style Password Vault (3-Column Manager & Sidebar `Vault` Tab)**:
+  - Dedicated 3-column **NovaX Password Vault** modal (Groups tree with nested folders, searchable entry list, and detail/editor pane) plus a quick-access **`Vault` vertical tab** in the Left Sidebar alongside `Sessions`, `SFTP`, and `Macros`.
+  - Store general credentials (SSH/Server, Web UI, Database, API keys, Notes) with **Title, Group/Folder, Username, Password, URL, Notes, Favorite (★)**, and a built-in **Password Generator** (8–64 chars, uppercase/lowercase/digits/symbols, optional exclude ambiguous `Il1O0`).
+  - **Smart `>_ Type` Auto-Login**: Sends credentials directly into the active terminal without touching the clipboard — automatically fills Username + Password + Enter on NovaX SSH login prompts, detects `Username:` / `login:` prompts in live SSH/Telnet sessions (waiting for `Password:` and submitting automatically), and submits passwords at `sudo` / `enable` prompts.
+  - **Quick-Copy in `Ctrl+K` Command Palette** (when Vault is unlocked) and **NovaX JSON Import / Export**.
+  - Seamless SSH session integration (`credentialId` dropdown displaying `[Group] Title`).
+- **Vault Security Hardening**:
+  - **Master Password Required for Vault**: Opening or creating entries in the Password Vault prompts users to configure a Master Password first, automatically upgrading existing secrets to `ENC2:` (`AES-256-GCM`).
+  - **Stronger KDF (`scrypt` `N = 131072, r = 8, p = 1`)** for newly set/changed Master Passwords (100% backward-compatible with existing `NovaX.ini` files) plus **exponential unlock throttling** after 3+ failed Master Password attempts.
+  - **Windows Clipboard Leakage Protection**: Native Electron clipboard copy with **60-second Auto-Clear** countdown, Windows `Win+V` Clipboard History & Cloud Sync exclusion (`CanIncludeInClipboardHistory = 0`, `CanUploadToCloudClipboard = 0`), and automatic clipboard scrub on Vault lock or app exit.
+- **Unit Tests**: Added `scripts/test-vault-entry-utils.js` and expanded `scripts/test-vault-lock.js` covering strong KDF and unlock throttling.
+
 ## [0.3.1] - 2026-12-23
 
 ### Added
@@ -71,6 +86,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - 4-mode Split Terminal (Single, 2-Vertical, 2-Horizontal, 2x2 Quad Grid), MultiExec, Remote Monitoring bar, and customizable terminal color themes.
 - Single-file `NovaX.ini` portable storage with automatic AES-256-GCM credential encryption and optional Master Password (`scrypt` + `AES-256-GCM`).
 
+[0.4.0]: https://github.com/KTBoom/NovaX/releases/tag/v0.4.0
 [0.3.1]: https://github.com/KTBoom/NovaX/releases/tag/v0.3.1
 [0.3.0]: https://github.com/KTBoom/NovaX/releases/tag/v0.3.0
 [0.2.0]: https://github.com/KTBoom/NovaX/releases/tag/v0.2.0
