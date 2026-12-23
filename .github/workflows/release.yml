@@ -1,0 +1,109 @@
+name: Build & Release (Windows Portable)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      create_draft_release:
+        description: 'Also create a Draft GitHub Release for current package.json version'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-portable:
+    name: Build & Verify Windows Portable (.exe)
+    runs-on: windows-latest
+    shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Read version & validate tag
+        id: meta
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $version = $pkg.version
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v$version" }
+          if ("${{ github.ref_type }}" -eq "tag" -and $tag -ne "v$version") {
+            Write-Error "Tag ($tag) does not match package.json version (v$version). Please bump package.json first."
+            exit 1
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "exe_name=NovaX_Portable_$version.exe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "exe_path=dist/NovaX_Portable_$version.exe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Run unit tests
+        run: |
+          node scripts/test-highlight-engine.js
+          node scripts/test-net-tools.js
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Windows portable executable
+        run: npm run build:portable
+
+      - name: Smoke-test built portable executable
+        env:
+          SMOKE_EXE: ${{ steps.meta.outputs.exe_path }}
+        run: npm run test:smoke
+
+      - name: Compute SHA-256 checksum & size
+        id: hash
+        run: |
+          $file = Get-Item "${{ steps.meta.outputs.exe_path }}"
+          $sha256 = (Get-FileHash -Algorithm SHA256 $file.FullName).Hash
+          $sizeMb = [Math]::Round($file.Length / 1MB, 1)
+          "sha256=$sha256" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "size_bytes=$($file.Length)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "size_mb=$sizeMb" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Built $($file.Name): $sizeMb MB ($($file.Length) bytes) | SHA-256: $sha256"
+
+      - name: Upload portable build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NovaX-Portable-${{ steps.meta.outputs.version }}
+          path: ${{ steps.meta.outputs.exe_path }}
+          retention-days: 14
+
+      - name: Create Draft GitHub Release
+        if: github.ref_type == 'tag' || inputs.create_draft_release == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $exeName = "${{ steps.meta.outputs.exe_name }}"
+          $exePath = "${{ steps.meta.outputs.exe_path }}"
+          $sha256 = "${{ steps.hash.outputs.sha256 }}"
+          $sizeMb = "${{ steps.hash.outputs.size_mb }}"
+          $sizeBytes = "{0:N0}" -f [int64]"${{ steps.hash.outputs.size_bytes }}"
+
+          $notes = @"
+          ## Portable Usage
+          - Download ``$exeName`` below and run it directly—no installation required. All settings, sessions, highlight rules, and encrypted credentials are stored in a single ``NovaX.ini`` file alongside the executable.
+
+          ## Checksum (SHA-256)
+          - ``$exeName`` ($sizeMb MB / $sizeBytes bytes):
+            ``$sha256``
+          "@
+
+          Set-Content -Path release_notes.md -Value $notes -Encoding UTF8
+
+          gh release create $tag $exePath `
+            --draft `
+            --title "NovaX $tag" `
+            --generate-notes `
+            --notes-file release_notes.md

@@ -4,6 +4,9 @@
   <p><strong>Portable multi-tabbed Terminal, SSH, Telnet &amp; SFTP client for Windows</strong><br />with Custom Keyword Highlighting and Network Tools Suite</p>
 
   <p>
+    <a href="https://github.com/KTBoom/NovaX/actions/workflows/ci.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/KTBoom/NovaX/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" />
+    </a>
     <a href="https://github.com/KTBoom/NovaX/releases/latest">
       <img src="https://img.shields.io/github/v/release/KTBoom/NovaX?style=flat-square&color=0284c7&label=Latest%20Release" alt="Latest Release" />
     </a>
