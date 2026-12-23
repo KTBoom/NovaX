@@ -1,24 +1,61 @@
-# NovaX
+<div align="center">
+  <img src="build/icon.png" alt="NovaX Logo" width="84" />
+  <h1>NovaX</h1>
+  <p><strong>Portable multi-tabbed Terminal, SSH, Telnet &amp; SFTP client for Windows</strong><br />with Custom Keyword Highlighting and Network Tools Suite</p>
 
-**NovaX** is a portable, multi-tabbed Terminal, SSH, Telnet, and SFTP client built with Electron, xterm.js, `node-pty`, and `ssh2`.
+  <p>
+    <a href="https://github.com/KTBoom/NovaX/releases/latest">
+      <img src="https://img.shields.io/github/v/release/KTBoom/NovaX?style=flat-square&color=0284c7&label=Latest%20Release" alt="Latest Release" />
+    </a>
+    <a href="https://github.com/KTBoom/NovaX/releases">
+      <img src="https://img.shields.io/github/downloads/KTBoom/NovaX/total?style=flat-square&color=16a34a&label=Downloads" alt="Downloads" />
+    </a>
+    <img src="https://img.shields.io/badge/platform-Windows%20x64-0078d4?style=flat-square" alt="Platform Windows x64" />
+    <a href="LICENSE">
+      <img src="https://img.shields.io/github/license/KTBoom/NovaX?style=flat-square" alt="MIT License" />
+    </a>
+  </p>
+
+  <p>
+    <a href="https://github.com/KTBoom/NovaX/releases/latest">
+      <img src="https://img.shields.io/badge/Download%20Portable%20.exe-Latest%20Release-2563eb?style=for-the-badge&logo=windows" alt="Download Latest Portable .exe" />
+    </a>
+  </p>
+  <sub>Single-file Windows x64 portable executable — no installation required. All settings, sessions, and encrypted credentials live in one <code>NovaX.ini</code> alongside the <code>.exe</code>.</sub>
+</div>
+
+---
+
+## Screenshots
+
+### Main Workspace & Session Manager
+![NovaX Main Workspace](docs/screenshots/main-workspace.png)
+
+### Custom Keyword Highlighting (with SecureCRT `.ini` Import & Live Preview)
+![NovaX Keyword Highlighting Manager](docs/screenshots/keyword-highlighting.png)
+
+### Built-in Network Tools Suite (Ping, Multi-Ping, DNS, Traceroute & Subnet / Cisco Wildcard)
+![NovaX Network Tools Suite](docs/screenshots/network-tools.png)
+
+---
 
 ## Features
 
-- **Connectivity:** Full SSH client (password, private key + passphrase, multi-hop Jump Hosts, HTTP/SOCKS5 proxy, zlib compression, keepalive, startup commands), Telnet, and Local Shell (PowerShell, Command Prompt, WSL) via `node-pty`.
+- **Connectivity:** Full SSH client (password, private key + passphrase, multi-hop Jump Hosts, HTTP/SOCKS5 proxy, zlib compression, keepalive, startup commands, legacy network device KEX/ciphers), Telnet, and Local Shell (PowerShell, Command Prompt, WSL) via `node-pty`.
 - **Graphical SFTP Browser:** Built-in remote file browser with upload/download, drag-and-drop upload, folder creation, rename/delete, **Follow terminal folder**, and file date preservation.
 - **Built-in Text Editor:** Edit remote or local files directly with **NovaX Text Editor** or launch an external editor with automatic sync.
 - **Workspace & Productivity:**
   - 4-mode split terminal view (Single, 2-Vertical, 2-Horizontal, 2x2 Quad Grid)
   - **MultiExec** mode to broadcast commands to all open terminals
-  - Session Manager with nested folders, Quick Connect, Session Presets, custom icons, and `.json` import/export
-  - **SSH Tunneling** manager (Local `-L`, Remote `-R`, Dynamic SOCKS5 `-D`)
+  - Session Manager with nested folders, Quick Connect, Bulk Edit, custom device icons, SecureCRT `.xml` import, and `.json` import/export
+  - **SSH Tunneling** manager (Local `-L`, Remote `-R`, Dynamic SOCKS5 `-D`) & **SSH Key Generator / One-Click Deploy**
   - **Macros** sidebar & **Quick Command Palette** (`Ctrl+K`)
   - **Remote Monitoring** bar (CPU, RAM, Network, Uptime, Disks) for SSH sessions
   - **Network Tools Suite:** **Ping Monitor**, **Multi-Ping** (concurrent host monitoring with CSV export), **Traceroute** (live hop-by-hop trace), **DNS Lookup**, and **Subnet / CIDR & Cisco Wildcard Calculator** (with 1-click Cisco CLI snippets and subnet splitting)
   - Customizable terminal color themes (`.json`, `.ini`, `.xres` import / `.json` export), **Custom Keyword Highlighting** (editable rule sets, built-in Network/Cisco & Linux/Logs presets, SecureCRT `.ini` import/export, per-session overrides, and live preview), search (`Ctrl+F`), Copy-on-Select, and automatic session logging
 - **Portable & Encrypted Storage:**
-  - Single-file Windows portable build (`NovaX_Portable_<version>.exe`)
-  - Stores settings, sessions, credentials, and `known_hosts` in a single `NovaX.ini` file alongside the executable
+  - Single-file Windows portable build (`NovaX_Portable_<version>.exe`) with built-in GitHub Releases update checker
+  - Stores settings, sessions, highlight rules, credentials, and `known_hosts` in a single `NovaX.ini` file alongside the executable
   - Automatic AES-256-GCM credential encryption with optional Master Password (`scrypt` + `AES-256-GCM`) and SSH Host Key verification (`known_hosts`)
 
 ## Getting Started
