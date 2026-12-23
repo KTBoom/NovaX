@@ -368,6 +368,56 @@ function hasPlaintextSessionSecret(obj) {
   return false;
 }
 
+function migrateSessionPasswordsToVault(sessions, credentials) {
+  const nextCreds = Array.isArray(credentials) ? credentials.map((c) => ({ ...c })) : [];
+  let changed = false;
+  let credsChanged = false;
+
+  const nextSessions = (Array.isArray(sessions) ? sessions : []).map((s) => {
+    if (!s || typeof s !== 'object') return s;
+    const hasPwProp = Object.prototype.hasOwnProperty.call(s, 'password');
+    const pw = typeof s.password === 'string' ? s.password : '';
+    if (!hasPwProp) return s;
+
+    const copy = { ...s };
+    delete copy.password;
+    changed = true;
+
+    if (pw && !isEncryptedToken(pw) && !copy.credentialId && copy.host) {
+      const proto = String(copy.type || 'ssh').trim().toLowerCase() || 'ssh';
+      const user = String(copy.username || 'root').trim() || 'root';
+      const host = String(copy.host).trim();
+      const existingIdx = nextCreds.findIndex((c) =>
+        c && c.kind === 'password'
+        && (c.protocol || 'ssh') === proto
+        && (c.username || 'root') === user
+        && c.servername === host
+      );
+      if (existingIdx >= 0) {
+        if (nextCreds[existingIdx].password !== pw) {
+          nextCreds[existingIdx] = { ...nextCreds[existingIdx], password: pw, updatedAt: Date.now() };
+          credsChanged = true;
+        }
+      } else {
+        nextCreds.push({
+          id: `pw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'password',
+          protocol: proto,
+          name: `${user}@${host}`,
+          username: user,
+          servername: host,
+          password: pw,
+          updatedAt: Date.now()
+        });
+        credsChanged = true;
+      }
+    }
+    return copy;
+  });
+
+  return { sessions: nextSessions, credentials: nextCreds, changed, credsChanged };
+}
+
 module.exports = {
   STRONG_MASTER_KDF,
   deriveMasterKey,
@@ -387,5 +437,6 @@ module.exports = {
   hasSessionSecrets,
   protectSessionSecrets,
   unprotectSessionSecrets,
-  hasPlaintextSessionSecret
+  hasPlaintextSessionSecret,
+  migrateSessionPasswordsToVault
 };

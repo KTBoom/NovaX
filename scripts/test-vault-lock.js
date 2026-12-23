@@ -152,5 +152,31 @@ test('createUnlockThrottler allows first 2 failures then enforces exponential co
   assert.strictEqual(throttler.getState().failedCount, 0);
 });
 
+test('migrateSessionPasswordsToVault strips password from credentialId sessions and moves inline passwords to Vault', () => {
+  const sessions = [
+    { id: 's1', type: 'ssh', host: '10.0.0.1', username: 'root', credentialId: 'cred-zabbix', password: 'DuplicateVaultPassword' },
+    { id: 's2', type: 'ssh', host: '10.0.0.2', username: 'admin', password: 'InlineOnlyPassword' },
+    { id: 's3', type: 'ssh', host: '10.0.0.3', username: 'ubuntu', password: '' }
+  ];
+  const creds = [
+    { id: 'cred-zabbix', kind: 'credential', name: 'Zabbix', username: 'root', password: 'DuplicateVaultPassword' }
+  ];
+
+  const res = Vault.migrateSessionPasswordsToVault(sessions, creds);
+  assert.strictEqual(res.changed, true);
+  assert.strictEqual(res.credsChanged, true);
+
+  assert.strictEqual('password' in res.sessions[0], false, 'Session with credentialId must not keep password');
+  assert.strictEqual(res.sessions[0].credentialId, 'cred-zabbix');
+  assert.strictEqual('password' in res.sessions[1], false, 'Inline password must be stripped from session');
+  assert.strictEqual('password' in res.sessions[2], false, 'Empty password property must be stripped');
+
+  assert.strictEqual(res.credentials.length, 2);
+  const migratedPw = res.credentials.find((c) => c.kind === 'password' && c.servername === '10.0.0.2');
+  assert.ok(migratedPw, 'Inline password should be moved to Credentials Vault');
+  assert.strictEqual(migratedPw.username, 'admin');
+  assert.strictEqual(migratedPw.password, 'InlineOnlyPassword');
+});
+
 console.log(`\nResults: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

@@ -1579,6 +1579,13 @@ function createTerminalTab(session, skipActivate = false) {
   const normalizedType = isSshLike ? 'ssh' : 'local';
 
   let resolvedSession = { ...session };
+  if (isSshLike && resolvedSession.credentialId) {
+    const cred = (state.credentials || []).find((c) => c.id === resolvedSession.credentialId);
+    if (cred) {
+      if (!resolvedSession.username && cred.username) resolvedSession.username = cred.username;
+      if (cred.password) resolvedSession.password = cred.password;
+    }
+  }
   if (isSshLike && !resolvedSession.password && !resolvedSession.credentialId && resolvedSession.host) {
     const proto = resolvedSession.type || 'ssh';
     const user = resolvedSession.username || 'root';
@@ -3063,7 +3070,16 @@ function openSessionModal(existing = null, defaultType = 'ssh', isPresetMode = f
   renderCredentialDropdown(src?.credentialId || '');
   const defLogin = type === 'ssh' ? resolveDefaultSshLogin() : '';
   els.fieldUsername.value = src?.username !== undefined ? src.username : defLogin;
-  els.fieldPassword.value = src?.password || '';
+  const linkedCred = src?.credentialId ? state.credentials.find((c) => c.id === src.credentialId) : null;
+  if (linkedCred) {
+    els.fieldPassword.value = '';
+    els.fieldPassword.disabled = true;
+    els.fieldPassword.placeholder = `Using Vault credential: ${linkedCred.name}`;
+  } else {
+    els.fieldPassword.disabled = false;
+    els.fieldPassword.placeholder = 'Optional (saved in Vault)';
+    els.fieldPassword.value = src?.password || '';
+  }
   els.fieldKeypath.value = src?.privateKeyPath || '';
   setSessionAuthMode((src?.privateKeyPath && !src?.password) ? 'key' : 'password');
   if (els.fieldBrowserType) {
@@ -5967,7 +5983,12 @@ function setupEvents() {
     const chosen = state.credentials.find((c) => c.id === els.fieldCredential.value);
     if (chosen) {
       els.fieldUsername.value = chosen.username || '';
-      if (chosen.password) els.fieldPassword.value = chosen.password;
+      els.fieldPassword.value = '';
+      els.fieldPassword.disabled = true;
+      els.fieldPassword.placeholder = `Using Vault credential: ${chosen.name}`;
+    } else {
+      els.fieldPassword.disabled = false;
+      els.fieldPassword.placeholder = 'Optional (saved in Vault)';
     }
   });
 

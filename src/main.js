@@ -190,9 +190,26 @@ const saveSessions = (list) => {
       .filter((s) => s && s.id)
       .map((s) => [s.id, s])
   );
-  const protectedList = (Array.isArray(list) ? list : []).map((s) => {
-    const normalized = normalizeSessionBrowserType(s);
-    return protectSessionSecrets(normalized, normalized?.id ? existingMap.get(normalized.id) : null);
+  const meta = loadMasterMeta();
+  const canWriteVault = !meta?.enabled || Boolean(masterKeyBuffer);
+  let normalizedList = (Array.isArray(list) ? list : []).map((s) => normalizeSessionBrowserType(s));
+
+  if (canWriteVault) {
+    const mig = vaultUtils.migrateSessionPasswordsToVault(normalizedList, loadCredentials());
+    normalizedList = mig.sessions;
+    if (mig.credsChanged) {
+      saveCredentials(mig.credentials);
+    }
+  }
+
+  const protectedList = normalizedList.map((s) => {
+    const existing = s?.id ? existingMap.get(s.id) : null;
+    const existingForProtect = canWriteVault && existing ? { ...existing, password: '' } : existing;
+    const out = protectSessionSecrets(s, existingForProtect);
+    if (canWriteVault && out && typeof out === 'object') {
+      delete out.password;
+    }
+    return out;
   });
   writeJsonList('sessions.json', protectedList);
 };
@@ -665,13 +682,42 @@ function ensureStoreSecretsProtected(store) {
   };
 
   if (canEncrypt && Array.isArray(store.sessions)) {
-    store.sessions = store.sessions.map((s) => {
-      if (hasPlaintextSessionSecret(s)) {
-        dirty = true;
-        return vaultUtils.protectSessionSecrets(s, s, ctx);
+    const currentCreds = (() => {
+      if (Array.isArray(store.credentials)) return store.credentials;
+      if (store.credentials?.encrypted) {
+        try {
+          const k = store.credentials.mode === 'portable' ? getPortableVaultKey() : masterKeyBuffer;
+          return k ? decryptJson(store.credentials, k) : [];
+        } catch { return []; }
       }
-      return s;
-    });
+      return [];
+    })();
+    const decryptedSessions = store.sessions.map((s) => vaultUtils.unprotectSessionSecrets(s, ctx));
+    const mig = vaultUtils.migrateSessionPasswordsToVault(decryptedSessions, currentCreds);
+    if (mig.changed) {
+      dirty = true;
+      store.sessions = mig.sessions.map((s) => {
+        const out = vaultUtils.protectSessionSecrets(s, null, ctx);
+        if (out && typeof out === 'object') delete out.password;
+        return out;
+      });
+      if (mig.credsChanged) {
+        if (meta.enabled && masterKeyBuffer) {
+          const lockTags = computeCredentialLockTags(mig.credentials, meta.salt);
+          store.credentials = encryptJsonWithMode(mig.credentials, masterKeyBuffer, 'master', { lockTags });
+        } else {
+          store.credentials = encryptJsonWithMode(mig.credentials, getPortableVaultKey(), 'portable');
+        }
+      }
+    } else {
+      store.sessions = store.sessions.map((s) => {
+        if (hasPlaintextSessionSecret(s)) {
+          dirty = true;
+          return vaultUtils.protectSessionSecrets(s, s, ctx);
+        }
+        return s;
+      });
+    }
   }
 
   if (canEncrypt && store.sessionPresets && typeof store.sessionPresets === 'object' && !Array.isArray(store.sessionPresets)) {
@@ -1468,8 +1514,8 @@ function openSshTerminal({ tabId, config, cols = 100, rows = 30 }) {
     if (config.credentialId) {
       const cred = loadCredentials().find((c) => c.id === config.credentialId);
       if (cred) {
-        if (!resolvedUsername) resolvedUsername = cred.username;
-        if (!resolvedPassword) resolvedPassword = cred.password;
+        if (!resolvedUsername && cred.username) resolvedUsername = cred.username;
+        if (cred.password) resolvedPassword = cred.password;
       }
     }
 
@@ -2655,7 +2701,19 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
     }
     masterUnlockThrottler.reset();
     masterKeyBuffer = key;
-    const creds = loadCredentials();
+    let creds = loadCredentials();
+    const rawSessions = getPortableStore().sessions;
+    if (Array.isArray(rawSessions) && rawSessions.some((s) => s && Object.prototype.hasOwnProperty.call(s, 'password'))) {
+      const unlockedSessions = loadSessions();
+      const mig = vaultUtils.migrateSessionPasswordsToVault(unlockedSessions, creds);
+      if (mig.credsChanged) {
+        creds = mig.credentials;
+        try { saveCredentials(creds); } catch {}
+      }
+      if (mig.changed) {
+        try { saveSessions(mig.sessions); } catch {}
+      }
+    }
     const rawCreds = getPortableStore().credentials;
     if (rawCreds?.encrypted && rawCreds?.mode === 'master' && !Array.isArray(rawCreds.lockTags)) {
       try { saveCredentials(creds); } catch {}
