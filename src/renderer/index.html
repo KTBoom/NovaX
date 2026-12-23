@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <title>NovaX</title>
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
   <link rel="stylesheet" href="./styles.css" />
@@ -670,12 +671,10 @@
               </div>
               <div class="sftp-mode-pills" id="sftp-mode-pills">
                 <button type="button" class="sftp-pill active" data-browser-val="sftp">SFTP</button>
-                <button type="button" class="sftp-pill" data-browser-val="scp">SCP</button>
                 <button type="button" class="sftp-pill" data-browser-val="none">Off</button>
               </div>
               <select id="field-browser-type" class="hidden">
                 <option value="sftp">SFTP protocol (recommended)</option>
-                <option value="scp">SCP (enhanced speed)</option>
                 <option value="none">None</option>
               </select>
             </div>
@@ -1098,6 +1097,7 @@
 
         <div class="icon-picker-footer" style="gap:10px">
           <button type="button" id="btn-master-password-open" class="moba-btn">&#128274; Master Password settings</button>
+          <button type="button" id="btn-cred-lock-now" class="moba-btn hidden">&#128274; Lock Vault</button>
           <button type="button" id="btn-cred-ok" class="moba-btn primary">&#10004; OK</button>
         </div>
       </div>
@@ -1210,6 +1210,10 @@
                 <div class="cfg-row" data-k="scrollback lines buffer history">
                   <div class="cfg-t"><span>Default scrollback lines</span><small>Maximum lines kept in terminal history (100 – 200,000)</small></div>
                   <input id="set-scrollback" class="cfg-ctl" type="number" min="100" max="200000" step="100" value="5000" />
+                </div>
+                <div class="cfg-row" data-k="gpu hardware acceleration webgl performance renderer">
+                  <div class="cfg-t"><span>GPU hardware acceleration (WebGL)</span><small>Faster terminal rendering under heavy log output (auto-falls back on VM/RDP)</small></div>
+                  <label class="cfg-sw"><input id="set-terminal-webgl" type="checkbox" checked /><span class="cfg-sw-track"></span></label>
                 </div>
               </div>
 
@@ -1372,7 +1376,22 @@
                 <div id="set-master-status" class="sftp-status cfg-status">Master Password: Not configured (credentials stored encrypted).</div>
                 <div class="cfg-secbtns">
                   <button type="button" id="btn-set-master-pw" class="moba-btn primary">&#128274; Configure Master Password</button>
+                  <button type="button" id="btn-lock-master-pw" class="moba-btn hidden">&#128274; Lock Now</button>
                   <button type="button" id="btn-set-open-creds-sec" class="moba-btn">&#128273; Open Passwords &amp; Credentials</button>
+                </div>
+              </div>
+
+              <div class="cfg-card">
+                <h3>Master Password Vault</h3>
+                <div class="cfg-row" data-k="auto lock master password idle timeout minutes vault security">
+                  <div class="cfg-t"><span>Auto-lock Master Password when idle</span><small>Clear decrypted passwords from memory after inactivity (active SSH tabs stay connected)</small></div>
+                  <select id="set-master-autolock" class="cfg-ctl">
+                    <option value="0">Never (Off)</option>
+                    <option value="5">After 5 minutes</option>
+                    <option value="15" selected>After 15 minutes</option>
+                    <option value="30">After 30 minutes</option>
+                    <option value="60">After 60 minutes</option>
+                  </select>
                 </div>
               </div>
 
@@ -2397,6 +2416,8 @@
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="../../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
   <script src="../../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
+  <script src="../../node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js"></script>
+  <script src="../../node_modules/@xterm/addon-webgl/lib/addon-webgl.js"></script>
   <script src="../highlight-engine.js"></script>
   <script src="../subnet-calc.js"></script>
   <script src="../multi-ping-utils.js"></script>

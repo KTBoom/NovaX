@@ -1,9 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('mobaApi', {
-  app: {
-    exit: () => ipcRenderer.send('app:exit')
-  },
   sessions: {
     bulkEdit: (patch, opts) => ipcRenderer.invoke('sessions:bulkEdit', patch, opts),
     list: () => ipcRenderer.invoke('sessions:list'),
@@ -37,6 +34,12 @@ contextBridge.exposeInMainWorld('mobaApi', {
   credentials: {
     status: () => ipcRenderer.invoke('credentials:status'),
     unlock: (password) => ipcRenderer.invoke('credentials:unlock', password),
+    lock: () => ipcRenderer.invoke('credentials:lock'),
+    onLocked: (cb) => {
+      const listener = (_e, payload) => cb(payload);
+      ipcRenderer.on('credentials:locked', listener);
+      return () => ipcRenderer.removeListener('credentials:locked', listener);
+    },
     setMasterPassword: (payload) => ipcRenderer.invoke('credentials:setMasterPassword', payload),
     removeMasterPassword: (currentPassword) => ipcRenderer.invoke('credentials:removeMasterPassword', currentPassword),
     list: () => ipcRenderer.invoke('credentials:list'),
@@ -174,6 +177,7 @@ contextBridge.exposeInMainWorld('mobaApi', {
     openFolder: () => ipcRenderer.invoke('termLog:openFolder')
   },
   app: {
+    exit: () => ipcRenderer.send('app:exit'),
     checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
     openExternal: (url) => ipcRenderer.invoke('app:openExternal', url)
   }

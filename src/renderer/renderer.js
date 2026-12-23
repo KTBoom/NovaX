@@ -2,6 +2,9 @@ const { Terminal } = window;
 const { FitAddon } = window.FitAddon;
 const { SearchAddon } = window.SearchAddon;
 const { WebLinksAddon } = window.WebLinksAddon;
+const Unicode11AddonCtor = window.Unicode11Addon?.Unicode11Addon || null;
+const WebglAddonCtor = window.WebglAddon?.WebglAddon || null;
+const MAX_WEBGL_CONTEXTS = 8;
 
 const HOME_TAB_ID = 'home';
 
@@ -746,7 +749,18 @@ function renderTabs() {
         {
           icon: '<span style="color:#60a5fa">&#128203;</span>',
           label: 'Duplicate tab',
-          onClick: () => createTerminalTab(tab.sessionConfig || { type: tab.type, name: tab.title })
+          onClick: () => {
+            const cfg = tab.sessionConfig || { type: tab.type, name: tab.title };
+            const savedMatch = cfg.id ? state.sessions.find((s) => s.id === cfg.id) : null;
+            if (isVaultLocked() && (tab.needsUnlockForReconnect || savedMatch?.hasLockedSecret)) {
+              openMasterPassModal('unlock', () => {
+                const fresh = cfg.id ? state.sessions.find((s) => s.id === cfg.id) : null;
+                createTerminalTab(fresh || cfg);
+              });
+              return;
+            }
+            createTerminalTab(savedMatch || cfg);
+          }
         },
         {
           icon: '<span style="color:#93c5fd">&#9998;</span>',
@@ -936,9 +950,62 @@ async function pasteToMultiExec(sourceTabId = null) {
   } catch {}
 }
 
+function disposeTabWebgl(tab) {
+  if (!tab || !tab.webglAddon) return;
+  const addon = tab.webglAddon;
+  tab.webglAddon = null;
+  try { addon.dispose(); } catch {}
+}
+
+function disposeAllWebgl() {
+  for (const tab of state.tabs) {
+    disposeTabWebgl(tab);
+  }
+}
+
+function syncWebglForTabs(visibleTabs = []) {
+  const webglEnabled = state.settings?.terminalWebgl !== false && Boolean(WebglAddonCtor);
+  const candidates = webglEnabled
+    ? visibleTabs.filter((t) => t && !t.isSftpOnly && t.protocol !== 'sftp' && !t.webglFailed)
+    : [];
+
+  let allowedList = [];
+  if (candidates.length > 0) {
+    if (state.multiExec && candidates.length > MAX_WEBGL_CONTEXTS) {
+      allowedList = [];
+    } else {
+      const sorted = [...candidates].sort((a, b) => (a.id === state.activeTabId ? -1 : b.id === state.activeTabId ? 1 : 0));
+      allowedList = sorted.slice(0, MAX_WEBGL_CONTEXTS);
+    }
+  }
+  const allowedSet = new Set(allowedList);
+
+  for (const tab of state.tabs) {
+    if (!allowedSet.has(tab) && tab.webglAddon) {
+      disposeTabWebgl(tab);
+    }
+  }
+
+  for (const tab of allowedList) {
+    if (tab.webglAddon || !tab.hostEl?.isConnected || tab.hostEl.classList.contains('hidden')) continue;
+    try {
+      const addon = new WebglAddonCtor();
+      addon.onContextLoss(() => {
+        disposeTabWebgl(tab);
+      });
+      tab.term.loadAddon(addon);
+      tab.webglAddon = addon;
+    } catch {
+      tab.webglFailed = true;
+      disposeTabWebgl(tab);
+    }
+  }
+}
+
 function renderMultiExecGrid() {
   if (!els.multiExecGrid) return;
   const eligible = getMultiExecEligibleTabs();
+  disposeAllWebgl();
   els.multiExecGrid.innerHTML = '';
   if (eligible.length === 0) return;
 
@@ -1073,7 +1140,9 @@ function activateTab(tabId) {
 
   if (showMultiExec) {
     renderMultiExecGrid();
+    syncWebglForTabs(getMultiExecEligibleTabs());
   } else if (!isHome) {
+    disposeAllWebgl();
     if (els.multiExecGrid) els.multiExecGrid.innerHTML = '';
     const paneCount = state.splitMode === 'quad' ? 4 : state.splitMode === 'single' ? 1 : 2;
     const activeTabObj = getTab(state.activeTabId);
@@ -1091,6 +1160,9 @@ function activateTab(tabId) {
       pane.body.style.backgroundColor = bg;
       pane.root.style.backgroundColor = bg;
     });
+    syncWebglForTabs(visibleTabs);
+  } else {
+    disposeAllWebgl();
   }
 
   renderTabs();
@@ -1149,6 +1221,7 @@ function closeTab(tabId) {
   const [removed] = state.tabs.splice(idx, 1);
   state.multiExecExcludedIds.delete(tabId);
   window.mobaApi.term.close(tabId);
+  disposeTabWebgl(removed);
   removed.term.dispose();
   removed.hostEl.remove();
 
@@ -1426,6 +1499,13 @@ function getTerminalTheme(schemeOrSession) {
 }
 
 function createTerminalTab(session, skipActivate = false) {
+  if (isVaultLocked() && session?.hasLockedSecret) {
+    openMasterPassModal('unlock', () => {
+      const fresh = session.id ? (state.sessions.find((s) => s.id === session.id) || session) : session;
+      createTerminalTab(fresh, skipActivate);
+    });
+    return;
+  }
   const tabId = `tab-${++state.tabCounter}`;
   const hostEl = document.createElement('div');
   hostEl.className = 'terminal-host hidden';
@@ -1444,6 +1524,7 @@ function createTerminalTab(session, skipActivate = false) {
   hostEl.style.backgroundColor = initialTheme.background;
 
   const term = new Terminal({
+    allowProposedApi: true,
     cursorBlink: cur.cursorBlink,
     cursorStyle: cur.cursorStyle,
     drawBoldTextInBrightColors: boldAsBright,
@@ -1454,10 +1535,19 @@ function createTerminalTab(session, skipActivate = false) {
   });
   const fitAddon = new FitAddon();
   const searchAddon = new SearchAddon();
-  const webLinksAddon = new WebLinksAddon();
+  const webLinksAddon = new WebLinksAddon((_event, uri) => {
+    window.mobaApi.app.openExternal(uri);
+  });
   term.loadAddon(fitAddon);
   term.loadAddon(searchAddon);
   term.loadAddon(webLinksAddon);
+  if (Unicode11AddonCtor) {
+    try {
+      const unicode11Addon = new Unicode11AddonCtor();
+      term.loadAddon(unicode11Addon);
+      term.unicode.activeVersion = '11';
+    } catch {}
+  }
   term.open(hostEl);
 
   // Let app-level tab & UI shortcuts bypass xterm.js
@@ -1518,6 +1608,9 @@ function createTerminalTab(session, skipActivate = false) {
     term,
     fitAddon,
     searchAddon,
+    webglAddon: null,
+    webglFailed: false,
+    needsUnlockForReconnect: false,
     hostEl,
     baseFontSize: fontSize,
     pendingPrompt: null
@@ -1627,6 +1720,38 @@ function createTerminalTab(session, skipActivate = false) {
   };
 
   tab.reconnect = () => {
+    const savedMatch = tab.sessionConfig?.id
+      ? state.sessions.find((s) => s.id === tab.sessionConfig.id)
+      : null;
+    if (isVaultLocked() && (tab.needsUnlockForReconnect || savedMatch?.hasLockedSecret)) {
+      openMasterPassModal('unlock', () => {
+        const fresh = tab.sessionConfig?.id
+          ? state.sessions.find((s) => s.id === tab.sessionConfig.id)
+          : null;
+        if (fresh) {
+          Object.assign(resolvedSession, fresh);
+          Object.assign(tab.sessionConfig, fresh);
+        }
+        if (isSshLike && !resolvedSession.password && !resolvedSession.credentialId && resolvedSession.host) {
+          const proto = resolvedSession.type || 'ssh';
+          const user = resolvedSession.username || 'root';
+          const match = (state.credentials || []).find((c) =>
+            c.kind === 'password'
+            && (c.protocol || 'ssh') === proto
+            && c.username === user
+            && c.servername === resolvedSession.host
+            && c.password
+          );
+          if (match) {
+            resolvedSession.password = match.password;
+            tab.sessionConfig.password = match.password;
+          }
+        }
+        tab.needsUnlockForReconnect = false;
+        tab.reconnect();
+      });
+      return;
+    }
     const hadAuthError = tab.status === 'error' && /auth/i.test(tab.statusLabel || '');
     if (hadAuthError && !session.password && !resolvedSession.credentialId) {
       resolvedSession.password = '';
@@ -1656,6 +1781,7 @@ function createTerminalTab(session, skipActivate = false) {
   });
 
   term.onData((data) => {
+    recordUserActivity();
     if ((tab.status === 'idle' || tab.status === 'error') && !tab.pendingPrompt) {
       if (data === 'r' || data === 'R') {
         tab.reconnect();
@@ -1776,6 +1902,10 @@ async function handleExportSessions() {
 }
 
 async function handleImportSessions() {
+  if (isVaultLocked()) {
+    openMasterPassModal('unlock', () => handleImportSessions());
+    return;
+  }
   const res = await window.mobaApi.sessions.importFile();
   if (res?.ok && res.sessions) {
     state.sessions = res.sessions;
@@ -2300,6 +2430,17 @@ function renderSessions() {
           icon: '<span style="color:#facc15">&#128194;</span>',
           label: 'Import sessions into this folder',
           onClick: async () => {
+            if (isVaultLocked()) {
+              openMasterPassModal('unlock', async () => {
+                const res = await window.mobaApi.sessions.importFile({ targetFolder: folder });
+                if (res?.ok) {
+                  state.sessions = res.sessions;
+                  if (res.folders) state.folders = res.folders;
+                  renderSessions();
+                }
+              });
+              return;
+            }
             const res = await window.mobaApi.sessions.importFile({ targetFolder: folder });
             if (res?.ok) {
               state.sessions = res.sessions;
@@ -2495,7 +2636,7 @@ function setSessionAuthMode(mode) {
 }
 
 function syncSftpModePills(val) {
-  const normalized = val === 'scp' ? 'scp' : val === 'none' ? 'none' : 'sftp';
+  const normalized = val === 'none' ? 'none' : 'sftp';
   if (els.fieldBrowserType) els.fieldBrowserType.value = normalized;
   document.querySelectorAll('#sftp-mode-pills .sftp-pill').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.browserVal === normalized);
@@ -2710,6 +2851,11 @@ function applyGlobalUiSettings() {
   for (const tab of state.tabs) {
     applyTerminalVisualOptions(tab);
   }
+  if (state.activeTabId && state.activeTabId !== HOME_TAB_ID) {
+    activateTab(state.activeTabId);
+  } else {
+    disposeAllWebgl();
+  }
   const active = getTab(state.activeTabId);
   const vtabSftp = document.getElementById('vtab-sftp');
   const showSftp = shouldShowSftpTab(active);
@@ -2813,6 +2959,13 @@ function syncSaveBookmarkDrawer() {
 }
 
 function openSessionModal(existing = null, defaultType = 'ssh', isPresetMode = false) {
+  if (isVaultLocked() && (existing?.hasLockedSecret || isPresetMode)) {
+    openMasterPassModal('unlock', () => {
+      const fresh = existing?.id ? (state.sessions.find((s) => s.id === existing.id) || existing) : existing;
+      openSessionModal(fresh, defaultType, isPresetMode);
+    });
+    return;
+  }
   state.editingPresetMode = Boolean(isPresetMode);
   els.modal.classList.remove('hidden');
   const type = existing?.type || defaultType;
@@ -2940,9 +3093,46 @@ function renderCredentialDropdown(selectedId = '') {
 
 let pendingMasterCallback = null;
 let masterModalMode = 'unlock';
+let lastUserActivityTs = Date.now();
+
+function recordUserActivity() {
+  lastUserActivityTs = Date.now();
+}
+
+function isVaultLocked() {
+  return Boolean(state.credStatus?.hasMasterPassword && !state.credStatus?.unlocked);
+}
+
+function hasPlainSecrets(obj) {
+  if (!obj || typeof obj !== 'object') return false;
+  if (obj.password || obj.passphrase) return true;
+  if (obj.proxy && obj.proxy.password) return true;
+  if (Array.isArray(obj.jumpHosts) && obj.jumpHosts.some((j) => j && (j.password || j.passphrase))) return true;
+  return false;
+}
+
+function scrubClientSessionSecrets(obj) {
+  if (!obj || typeof obj !== 'object') return;
+  delete obj.password;
+  delete obj.passphrase;
+  if (obj.proxy && typeof obj.proxy === 'object') {
+    delete obj.proxy.password;
+  }
+  if (Array.isArray(obj.jumpHosts)) {
+    for (const jh of obj.jumpHosts) {
+      if (jh && typeof jh === 'object') {
+        delete jh.password;
+        delete jh.passphrase;
+      }
+    }
+  }
+}
 
 function updateMasterStatusText() {
   const el = document.getElementById('set-master-status');
+  const unlockedWithMp = Boolean(state.credStatus?.hasMasterPassword && state.credStatus?.unlocked);
+  document.getElementById('btn-lock-master-pw')?.classList.toggle('hidden', !unlockedWithMp);
+  document.getElementById('btn-cred-lock-now')?.classList.toggle('hidden', !unlockedWithMp);
   if (!el) return;
   if (state.credStatus?.hasMasterPassword) {
     el.textContent = state.credStatus.unlocked
@@ -2950,6 +3140,51 @@ function updateMasterStatusText() {
       : 'Master Password: Enabled (all session & vault passwords encrypted with your Master Password, LOCKED).';
   } else {
     el.textContent = 'Master Password: Not set (passwords encrypted with portable AES-256-GCM; set Master Password for maximum security).';
+  }
+}
+
+async function applyLockedVaultState(payload = null) {
+  state.credStatus = { hasMasterPassword: true, unlocked: false };
+  state.credentials = [];
+  state.copiedSessionSettings = null;
+  state.credShowPasswords = false;
+
+  if (Array.isArray(payload?.sessions)) state.sessions = payload.sessions;
+  else state.sessions = await window.mobaApi.sessions.list();
+
+  if (payload?.presets) state.presets = payload.presets;
+  else state.presets = await window.mobaApi.presets.get();
+
+  if (Array.isArray(payload?.tunnels)) state.tunnels = payload.tunnels;
+  else state.tunnels = await window.mobaApi.tunnels.list();
+
+  for (const tab of state.tabs) {
+    if (!tab.sessionConfig) continue;
+    const saved = tab.sessionConfig.id ? state.sessions.find((s) => s.id === tab.sessionConfig.id) : null;
+    if (hasPlainSecrets(tab.sessionConfig) || saved?.hasLockedSecret) {
+      if (tab.sessionConfig.id || saved?.hasLockedSecret) {
+        tab.needsUnlockForReconnect = true;
+      }
+      scrubClientSessionSecrets(tab.sessionConfig);
+    }
+  }
+
+  document.getElementById('credentials-modal')?.classList.add('hidden');
+  if (els.modal && !els.modal.classList.contains('hidden')) {
+    closeSessionModal();
+  }
+  renderSessions();
+  updateMasterStatusText();
+  if (els.statusText) {
+    els.statusText.textContent = 'Master Password vault locked (active terminal tabs remain connected).';
+  }
+}
+
+async function lockMasterVaultNow() {
+  if (!state.credStatus?.hasMasterPassword || !state.credStatus?.unlocked) return;
+  const res = await window.mobaApi.credentials.lock();
+  if (res?.ok && res.hasMasterPassword && !res.unlocked) {
+    await applyLockedVaultState(res);
   }
 }
 
@@ -3443,6 +3678,13 @@ function openSettingsModal() {
   const setHlSet = document.getElementById('set-highlight-set');
   const setScrollback = document.getElementById('set-scrollback');
   if (setScrollback) setScrollback.value = Math.min(200000, Math.max(100, Number(s.scrollback) || 5000));
+  const setWebgl = document.getElementById('set-terminal-webgl');
+  if (setWebgl) setWebgl.checked = s.terminalWebgl !== false;
+  const setAutoLock = document.getElementById('set-master-autolock');
+  if (setAutoLock) {
+    const mins = s.masterAutoLockMinutes !== undefined ? Number(s.masterAutoLockMinutes) : 15;
+    setAutoLock.value = String([0, 5, 15, 30, 60].includes(mins) ? mins : 15);
+  }
   const setPasteRight = document.getElementById('set-paste-rightclick');
   const setPasteWarn = document.getElementById('set-paste-warn-multiline');
   const setClosePrompt = document.getElementById('set-close-prompt');
@@ -4967,6 +5209,8 @@ function setupEvents() {
 
   document.getElementById('btn-set-master-pw')?.addEventListener('click', () => openMasterPassModal('configure'));
   document.getElementById('btn-master-password-open')?.addEventListener('click', () => openMasterPassModal('configure'));
+  document.getElementById('btn-lock-master-pw')?.addEventListener('click', () => lockMasterVaultNow());
+  document.getElementById('btn-cred-lock-now')?.addEventListener('click', () => lockMasterVaultNow());
   document.getElementById('settings-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const nextCursorType = state.stagedCursorType || state.settings?.cursorType || 'block';
@@ -4983,6 +5227,8 @@ function setupEvents() {
       highlightEnabled: Boolean(document.getElementById('set-highlight-enabled')?.checked),
       activeHighlightSetId: document.getElementById('set-highlight-set')?.value || state.settings?.activeHighlightSetId || 'builtin-linux-logs',
       scrollback: Math.min(200000, Math.max(100, Math.round(Number(document.getElementById('set-scrollback')?.value) || 5000))),
+      terminalWebgl: Boolean(document.getElementById('set-terminal-webgl')?.checked),
+      masterAutoLockMinutes: Number(document.getElementById('set-master-autolock')?.value ?? 15),
       pasteRightClick: Boolean(document.getElementById('set-paste-rightclick')?.checked),
       pasteWarnMultiline: Boolean(document.getElementById('set-paste-warn-multiline')?.checked),
       closePrompt: Boolean(document.getElementById('set-close-prompt')?.checked),
@@ -5040,6 +5286,8 @@ function setupEvents() {
       if (Array.isArray(res.sessions)) state.sessions = res.sessions;
       else state.sessions = await window.mobaApi.sessions.list();
       if (res.presets) state.presets = res.presets;
+      if (Array.isArray(res.tunnels)) state.tunnels = res.tunnels;
+      recordUserActivity();
       renderSessions();
       updateMasterStatusText();
       const cb = pendingMasterCallback;
@@ -5708,24 +5956,31 @@ function setupEvents() {
       sshKeepalive: els.chkSshKeepalive ? Boolean(els.chkSshKeepalive.checked) : true
     };
 
-    if (state.editingPresetMode) {
-      const { id, name, host, comments, ...presetFields } = session;
-      state.presets = await window.mobaApi.presets.save(wizType, presetFields);
+    const isEditing = Boolean(els.fieldId.value);
+    const performSaveAndClose = async () => {
+      if (state.editingPresetMode) {
+        const { id, name, host, comments, ...presetFields } = session;
+        state.presets = await window.mobaApi.presets.save(wizType, presetFields);
+        closeSessionModal();
+        renderPresetsList();
+        els.statusText.textContent = `Saved default preset for ${wizType.toUpperCase()} sessions.`;
+        return;
+      }
+      if (els.fieldSave.checked || isEditing) {
+        state.sessions = await window.mobaApi.sessions.save(session);
+        renderSessions();
+      }
       closeSessionModal();
-      renderPresetsList();
-      els.statusText.textContent = `Saved default preset for ${wizType.toUpperCase()} sessions.`;
+      if (!isEditing) {
+        createTerminalTab(session);
+      }
+    };
+    if (isVaultLocked() && (state.editingPresetMode || ((els.fieldSave.checked || isEditing) && hasPlainSecrets(session)))) {
+      openMasterPassModal('unlock', () => { performSaveAndClose(); });
       return;
     }
-
-    const isEditing = Boolean(els.fieldId.value);
-    if (els.fieldSave.checked || isEditing) {
-      state.sessions = await window.mobaApi.sessions.save(session);
-      renderSessions();
-    }
-    closeSessionModal();
-    if (!isEditing) {
-      createTerminalTab(session);
-    }
+    await performSaveAndClose();
+    return;
   });
 
   // SFTP Toolbar, Follow Terminal Folder, Drag-and-Drop, and MobaTextEditor events
@@ -6275,9 +6530,16 @@ async function saveTunnelFromWizard(startAfterSave = false) {
     autoStart: document.getElementById('tun-autostart').checked
   };
 
-  state.tunnels = await window.mobaApi.tunnels.save(payload);
-  closeTunnelEditorModal();
-  renderTunnelsList();
+  const saveTunnelPayload = async () => {
+    state.tunnels = await window.mobaApi.tunnels.save(payload);
+    closeTunnelEditorModal();
+    renderTunnelsList();
+  };
+  if (isVaultLocked() && hasPlainSecrets(payload)) {
+    openMasterPassModal('unlock', () => { saveTunnelPayload(); });
+    return;
+  }
+  await saveTunnelPayload();
 
   if (startAfterSave) {
     await window.mobaApi.tunnels.start(payload.id);
@@ -6772,6 +7034,13 @@ function buildCommandPaletteItems() {
     { icon: '&#9998;', title: 'Manage Keyword Highlighting Rules...', sub: 'Edit custom regex rules, import SecureCRT .ini, and preview colors', keywords: 'highlight keyword rules regex cisco linux securecrt ini import', run: () => openHighlightModal() },
     { icon: '&#9881;', title: 'Bulk Edit Sessions...', sub: 'Change compression, colors, keepalive, scrollback and more on many sessions', keywords: 'bulk edit sessions apply all compression keepalive scrollback colors', run: () => openBulkEditModal() },
     { icon: '&#128273;', title: 'Manage Credentials & Passwords', sub: 'Open NovaX Credential Vault', keywords: 'credentials passwords vault master', run: () => openCredentialsModal() },
+    ...(state.credStatus?.hasMasterPassword ? [{
+      icon: '&#128274;',
+      title: state.credStatus.unlocked ? 'Lock Master Password Vault' : 'Unlock Master Password Vault',
+      sub: state.credStatus.unlocked ? 'Clear decrypted passwords from memory (active SSH tabs stay connected)' : 'Enter Master Password to unlock saved credentials',
+      keywords: 'lock unlock master password vault security credentials',
+      run: () => (state.credStatus.unlocked ? lockMasterVaultNow() : openMasterPassModal('unlock'))
+    }] : []),
     { icon: '&#127760;', title: 'Tools: Ping Monitor', sub: 'Live latency chart and packet loss for any host', keywords: 'network ping monitor latency packet loss', run: () => openNetToolsModal('ping') },
     { icon: '&#128225;', title: 'Tools: Multi-Host Ping Monitor', sub: 'Monitor UP/DOWN status, RTT, and packet loss for many hosts at once', keywords: 'network multi ping monitor dashboard batch hosts status up down', run: () => openNetToolsModal('multiping') },
     { icon: '&#127760;', title: 'Tools: DNS Lookup', sub: 'Resolve A / AAAA / CNAME / MX / NS / TXT records', keywords: 'network dns lookup resolve nslookup', run: () => openNetToolsModal('dns') },
@@ -8155,7 +8424,7 @@ const BULK_FIELDS = [
   { key: 'compression', label: 'Compression', type: 'bool', def: false, note: 'SSH / Telnet / SFTP' },
   { key: 'sshKeepalive', label: 'SSH keepalive', type: 'bool', def: true, note: 'SSH / Telnet / SFTP' },
   { key: 'followFolder', label: 'Follow terminal folder', type: 'bool', def: true, note: 'SSH / Telnet / SFTP' },
-  { key: 'browserType', label: 'SFTP sidebar mode', type: 'select', def: 'none', options: [['sftp', 'SFTP'], ['scp', 'SCP'], ['none', 'Off']], note: 'SSH only' },
+  { key: 'browserType', label: 'SFTP sidebar mode', type: 'select', def: 'none', options: [['sftp', 'SFTP'], ['none', 'Off']], note: 'SSH only' },
   { key: 'colorScheme', label: 'Terminal colors', type: 'select', def: 'Current global color theme', options: [['Current global color theme', 'Current global color theme']], note: 'Clears per-session custom colors' },
   { key: 'scrollback', label: 'Scrollback lines', type: 'number', def: 5000, min: 100, max: 200000 },
   { key: 'fontSize', label: 'Font size', type: 'number', def: 14, min: 6, max: 48 },
@@ -9145,6 +9414,22 @@ async function init() {
   updateTunnelToolbarBadge();
   renderSnippetsList();
 
+  window.mobaApi.credentials.onLocked?.((payload) => {
+    applyLockedVaultState(payload);
+  });
+  for (const evt of ['keydown', 'mousedown', 'wheel', 'touchstart']) {
+    window.addEventListener(evt, recordUserActivity, { passive: true });
+  }
+  setInterval(() => {
+    if (!state.credStatus?.hasMasterPassword || !state.credStatus?.unlocked) return;
+    const mins = Number(state.settings?.masterAutoLockMinutes ?? 15);
+    if (!mins || mins <= 0) return;
+    if (Date.now() - lastUserActivityTs >= mins * 60000) {
+      lockMasterVaultNow();
+    }
+  }, 15000);
+
+  updateMasterStatusText();
   renderSessions();
   renderTabs();
   updateStatusBar();

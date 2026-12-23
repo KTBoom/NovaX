@@ -8,6 +8,12 @@ const crypto = require('crypto');
 const { spawn, exec } = require('child_process');
 const { Client: SshClient, utils: sshUtils } = require('ssh2');
 const highlightEngine = require('./highlight-engine');
+const {
+  createIniStoreManager,
+  normalizeBrowserType,
+  normalizeSessionBrowserType
+} = require('./ini-store');
+const vaultUtils = require('./vault-utils');
 
 const hostAppDataDir = (() => {
   try {
@@ -81,215 +87,33 @@ function resolvePortableFilePath(rawPath) {
   return trimmed;
 }
 
-function createEmptyPortableStore() {
-  return {
-    settings: null,
-    sessions: null,
-    folders: null,
-    folderIcons: null,
-    customIcons: null,
-    sessionPresets: null,
-    lastSessions: null,
-    masterKey: null,
-    credentials: null,
-    knownHosts: null,
-    tunnels: null,
-    snippets: null,
-    highlightRules: null
-  };
-}
-
-function serializeNovaXIni(store) {
-  const lines = [
-    '; NovaX Portable Configuration',
-    '; Keep NovaX.ini in the same folder as NovaX.exe to carry sessions, settings, themes, and credentials.',
-    '[NovaX]',
-    'version=1',
-    `updatedAt=${new Date().toISOString()}`,
-    ''
-  ];
-
-  const writeObjectEntries = (sectionName, obj) => {
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
-    lines.push(`[${sectionName}]`);
-    for (const [k, v] of Object.entries(obj)) {
-      if (v === undefined) continue;
-      const safeKey = String(k).replace(/[\r\n=]/g, '_');
-      lines.push(`${safeKey}=${JSON.stringify(v)}`);
+const iniManager = createIniStoreManager({
+  getPreferredPath: getPreferredIniPath,
+  getFallbackPath: getFallbackIniPath,
+  debounceMs: 250,
+  onFirstLoad: (store, existed) => {
+    if (existed) {
+      return ensureStoreSecretsProtected(store);
     }
-    lines.push('');
-  };
-
-  const writeArrayEntries = (sectionName, arr) => {
-    if (!Array.isArray(arr)) return;
-    lines.push(`[${sectionName}]`);
-    lines.push(`count=${arr.length}`);
-    arr.forEach((item, idx) => {
-      lines.push(`item_${idx}=${JSON.stringify(item)}`);
-    });
-    lines.push('');
-  };
-
-  const writePayloadEntry = (sectionName, val) => {
-    if (val === null || val === undefined) return;
-    lines.push(`[${sectionName}]`);
-    lines.push(`data=${JSON.stringify(val)}`);
-    lines.push('');
-  };
-
-  writeObjectEntries('Settings', store.settings);
-  writeArrayEntries('Sessions', store.sessions);
-  writeArrayEntries('Folders', store.folders);
-  writePayloadEntry('FolderIcons', store.folderIcons);
-  writeArrayEntries('CustomIcons', store.customIcons);
-  writePayloadEntry('SessionPresets', store.sessionPresets);
-  writeArrayEntries('LastSessions', store.lastSessions);
-  writePayloadEntry('MasterKey', store.masterKey);
-  writePayloadEntry('Credentials', store.credentials);
-  writePayloadEntry('KnownHosts', store.knownHosts);
-  writeArrayEntries('Tunnels', store.tunnels);
-  writeArrayEntries('Snippets', store.snippets);
-  writePayloadEntry('HighlightRules', store.highlightRules);
-
-  return lines.join('\r\n');
-}
-
-function parseNovaXIni(rawText) {
-  const store = createEmptyPortableStore();
-  if (!rawText || typeof rawText !== 'string') return store;
-
-  const sections = {};
-  let current = '';
-  for (const rawLine of rawText.split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith(';') || trimmed.startsWith('#')) continue;
-    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-      current = trimmed.slice(1, -1).trim();
-      if (!sections[current]) sections[current] = [];
-      continue;
-    }
-    if (current) {
-      const eq = rawLine.indexOf('=');
-      if (eq > 0) {
-        const k = rawLine.slice(0, eq).trim();
-        const v = rawLine.slice(eq + 1).trim();
-        sections[current].push([k, v]);
-      }
-    }
+    store.sessions = [];
+    store.folders = [];
+    store.settings = getDefaultSettings();
+    store.credentials = encryptJsonWithMode([], getPortableVaultKey(), 'portable');
+    return true;
   }
-
-  const parseJsonSafe = (str, fallback = undefined) => {
-    try {
-      return JSON.parse(str);
-    } catch {
-      return fallback;
-    }
-  };
-
-  const readArraySection = (name) => {
-    const entries = sections[name];
-    if (!entries) return null;
-    const items = [];
-    for (const [k, v] of entries) {
-      if (k.startsWith('item_')) {
-        const parsed = parseJsonSafe(v);
-        if (parsed !== undefined) items.push(parsed);
-      }
-    }
-    return items;
-  };
-
-  const readPayloadSection = (name) => {
-    const entries = sections[name];
-    if (!entries) return null;
-    const found = entries.find(([k]) => k === 'data');
-    return found ? parseJsonSafe(found[1], null) : null;
-  };
-
-  if (sections.Settings) {
-    const obj = {};
-    for (const [k, v] of sections.Settings) {
-      obj[k] = parseJsonSafe(v, v);
-    }
-    store.settings = obj;
-  }
-  store.sessions = readArraySection('Sessions');
-  store.folders = readArraySection('Folders');
-  store.folderIcons = readPayloadSection('FolderIcons');
-  store.customIcons = readArraySection('CustomIcons');
-  store.sessionPresets = readPayloadSection('SessionPresets');
-  store.lastSessions = readArraySection('LastSessions');
-  store.masterKey = readPayloadSection('MasterKey');
-  store.credentials = readPayloadSection('Credentials');
-  store.knownHosts = readPayloadSection('KnownHosts');
-  store.tunnels = readArraySection('Tunnels');
-  store.snippets = readArraySection('Snippets');
-  store.highlightRules = readPayloadSection('HighlightRules');
-
-  return store;
-}
-
-let portableStoreCache = null;
-let activeIniFilePath = null;
-
-function writePortableStoreToDisk(store) {
-  const serialized = serializeNovaXIni(store);
-  const candidates = [getPreferredIniPath(), getFallbackIniPath()];
-  for (const targetFile of candidates) {
-    try {
-      const dir = path.dirname(targetFile);
-      fs.mkdirSync(dir, { recursive: true });
-      const tmpFile = `${targetFile}.tmp`;
-      try {
-        fs.writeFileSync(tmpFile, serialized, 'utf8');
-        fs.renameSync(tmpFile, targetFile);
-      } catch {
-        try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch {}
-        fs.writeFileSync(targetFile, serialized, 'utf8');
-      }
-      activeIniFilePath = targetFile;
-      return targetFile;
-    } catch {}
-  }
-  return null;
-}
+});
 
 function getPortableStore() {
-  if (portableStoreCache) return portableStoreCache;
-
-  const preferredIni = getPreferredIniPath();
-  const fallbackIni = getFallbackIniPath();
-
-  if (fs.existsSync(preferredIni)) {
-    try {
-      portableStoreCache = parseNovaXIni(fs.readFileSync(preferredIni, 'utf8'));
-      activeIniFilePath = preferredIni;
-      if (ensureStoreSecretsProtected(portableStoreCache)) {
-        writePortableStoreToDisk(portableStoreCache);
-      }
-      return portableStoreCache;
-    } catch {}
-  }
-
-  if (fs.existsSync(fallbackIni)) {
-    try {
-      portableStoreCache = parseNovaXIni(fs.readFileSync(fallbackIni, 'utf8'));
-      activeIniFilePath = fallbackIni;
-      if (ensureStoreSecretsProtected(portableStoreCache)) {
-        writePortableStoreToDisk(portableStoreCache);
-      }
-      return portableStoreCache;
-    } catch {}
-  }
-
-  portableStoreCache = createEmptyPortableStore();
-  portableStoreCache.sessions = [];
-  portableStoreCache.folders = [];
-  portableStoreCache.settings = getDefaultSettings();
-  portableStoreCache.credentials = encryptJsonWithMode([], getPortableVaultKey(), 'portable');
-  writePortableStoreToDisk(portableStoreCache);
-  return portableStoreCache;
+  return iniManager.getStore();
 }
+
+const IMMEDIATE_WRITE_SECTIONS = new Set([
+  'master_key.json',
+  'credentials.json',
+  'sessions.json',
+  'session_presets.json',
+  'tunnels.json'
+]);
 
 const FILE_TO_STORE_KEY = {
   'sessions.json': 'sessions',
@@ -313,17 +137,25 @@ function readStoreSection(fileName, getDefaults) {
   if (store[key] === null || store[key] === undefined) {
     const defaults = getDefaults();
     store[key] = defaults;
-    writePortableStoreToDisk(store);
+    if (IMMEDIATE_WRITE_SECTIONS.has(fileName)) {
+      iniManager.flushSync(true);
+    } else {
+      iniManager.scheduleWrite();
+    }
     return defaults;
   }
   return store[key];
 }
 
-function writeStoreSection(fileName, value) {
+function writeStoreSection(fileName, value, opts = {}) {
   const key = FILE_TO_STORE_KEY[fileName] || fileName;
   const store = getPortableStore();
   store[key] = value;
-  writePortableStoreToDisk(store);
+  if (opts.immediate || IMMEDIATE_WRITE_SECTIONS.has(fileName)) {
+    iniManager.flushSync(true);
+  } else {
+    iniManager.scheduleWrite();
+  }
   return value;
 }
 
@@ -351,9 +183,10 @@ const saveSessions = (list) => {
       .filter((s) => s && s.id)
       .map((s) => [s.id, s])
   );
-  const protectedList = (Array.isArray(list) ? list : []).map((s) =>
-    protectSessionSecrets(s, s?.id ? existingMap.get(s.id) : null)
-  );
+  const protectedList = (Array.isArray(list) ? list : []).map((s) => {
+    const normalized = normalizeSessionBrowserType(s);
+    return protectSessionSecrets(normalized, normalized?.id ? existingMap.get(normalized.id) : null);
+  });
   writeJsonList('sessions.json', protectedList);
 };
 const loadLastSessions = () => readJsonList('last_sessions.json', () => []);
@@ -630,6 +463,8 @@ function getDefaultSettings() {
     boldAsBright: true,
     customColorThemes: {},
     scrollback: 5000,
+    terminalWebgl: true,
+    masterAutoLockMinutes: 15,
     cursorBlink: false,
     syntaxHighlight: 'standard',
     highlightEnabled: true,
@@ -753,242 +588,75 @@ function saveMasterMeta(meta) {
   writeStoreSection('master_key.json', meta || { enabled: false });
 }
 
-function deriveMasterKey(password, saltHex) {
-  return crypto.scryptSync(String(password), Buffer.from(saltHex, 'hex'), 32);
-}
-
-function computeVerifierHash(keyBuf) {
-  return crypto.createHmac('sha256', keyBuf).update('novax-master-verify').digest('hex');
-}
-
-function verifyMasterPassword(password, meta) {
-  if (!meta?.enabled || !meta.salt || !meta.verifierHash) return null;
-  const candidate = deriveMasterKey(password, meta.salt);
-  const candidateHash = computeVerifierHash(candidate);
-  const a = Buffer.from(candidateHash, 'hex');
-  const b = Buffer.from(meta.verifierHash, 'hex');
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-  return candidate;
-}
-
-let portableVaultKeyCache = null;
-
-function getPortableVaultKey() {
-  if (!portableVaultKeyCache) {
-    // Portable cross-machine AES-256 key so secrets are never stored in plaintext in NovaX.ini
-    portableVaultKeyCache = crypto.scryptSync(
-      'NovaX::PortableVault::v1::8f3c91a4e72b50d6',
-      'novax-ini-secret-salt-2026',
-      32
-    );
-  }
-  return portableVaultKeyCache;
-}
-
-function encryptJson(obj, keyBuf) {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', keyBuf, iv);
-  const enc = Buffer.concat([cipher.update(JSON.stringify(obj), 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
+function getVaultContext() {
+  const store = getPortableStore();
+  const meta = store.masterKey && typeof store.masterKey === 'object' ? store.masterKey : { enabled: false };
+  const rawCreds = store.credentials;
   return {
-    encrypted: true,
-    iv: iv.toString('hex'),
-    tag: tag.toString('hex'),
-    data: enc.toString('hex')
+    masterEnabled: Boolean(meta.enabled),
+    masterKeyBuffer,
+    saltHex: meta.salt || '',
+    credLockTags: Array.isArray(rawCreds?.lockTags) ? rawCreds.lockTags : null,
+    credEnvelopeIsMaster: Boolean(rawCreds?.encrypted && rawCreds?.mode === 'master'),
+    defaultLogin: String(store.settings?.sshDefaultLogin || '').trim()
   };
 }
 
-function encryptJsonWithMode(obj, keyBuf, mode) {
-  return { ...encryptJson(obj, keyBuf), mode };
-}
-
-function decryptJson(payload, keyBuf) {
-  const decipher = crypto.createDecipheriv('aes-256-gcm', keyBuf, Buffer.from(payload.iv, 'hex'));
-  decipher.setAuthTag(Buffer.from(payload.tag, 'hex'));
-  const dec = Buffer.concat([decipher.update(Buffer.from(payload.data, 'hex')), decipher.final()]);
-  return JSON.parse(dec.toString('utf8'));
-}
-
-function isEncryptedToken(val) {
-  return typeof val === 'string' && (val.startsWith('ENC1:') || val.startsWith('ENC2:'));
-}
+const {
+  deriveMasterKey,
+  computeVerifierHash,
+  verifyMasterPassword,
+  getPortableVaultKey,
+  encryptJson,
+  encryptJsonWithMode,
+  decryptJson,
+  isEncryptedToken,
+  computeCredentialLockTags,
+  stripSessionSecrets,
+  hasPlaintextSessionSecret
+} = vaultUtils;
 
 function encryptSecretString(rawVal, existingRawVal = '') {
-  if (rawVal === null || rawVal === undefined) return '';
-  const str = String(rawVal);
-  const meta = getPortableStore().masterKey || { enabled: false };
-  const masterEnabled = Boolean(meta?.enabled);
-
-  // If Master Password is locked and incoming field is empty while disk holds an ENC2 token, preserve it.
-  if (!str) {
-    if (masterEnabled && !masterKeyBuffer && typeof existingRawVal === 'string' && existingRawVal.startsWith('ENC2:')) {
-      return existingRawVal;
-    }
-    return '';
-  }
-
-  // Never double-encrypt a locked ENC2 token
-  if (str.startsWith('ENC2:') && !masterKeyBuffer) {
-    return str;
-  }
-
-  const plain = isEncryptedToken(str) ? decryptSecretString(str) : str;
-  if (!plain) return '';
-
-  const useMaster = masterEnabled && Boolean(masterKeyBuffer);
-  const keyBuf = useMaster ? masterKeyBuffer : getPortableVaultKey();
-  const prefix = useMaster ? 'ENC2' : 'ENC1';
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', keyBuf, iv);
-  const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `${prefix}:${iv.toString('base64')}:${tag.toString('base64')}:${enc.toString('base64')}`;
+  return vaultUtils.encryptSecretString(rawVal, existingRawVal, getVaultContext());
 }
 
 function decryptSecretString(val) {
-  if (typeof val !== 'string' || !val) return '';
-  if (!val.startsWith('ENC1:') && !val.startsWith('ENC2:')) {
-    return val;
-  }
-  const parts = val.split(':');
-  if (parts.length !== 4) return '';
-  const [prefix, ivB64, tagB64, dataB64] = parts;
-  let keyBuf = null;
-  if (prefix === 'ENC1') {
-    keyBuf = getPortableVaultKey();
-  } else if (prefix === 'ENC2') {
-    if (!masterKeyBuffer) return '';
-    keyBuf = masterKeyBuffer;
-  } else {
-    return '';
-  }
-  try {
-    const decipher = crypto.createDecipheriv('aes-256-gcm', keyBuf, Buffer.from(ivB64, 'base64'));
-    decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
-    const dec = Buffer.concat([decipher.update(Buffer.from(dataB64, 'base64')), decipher.final()]);
-    return dec.toString('utf8');
-  } catch {
-    return '';
-  }
-}
-
-function stripSessionSecrets(session) {
-  if (!session || typeof session !== 'object') return session;
-  const copy = { ...session };
-  delete copy.password;
-  delete copy.passphrase;
-  if (copy.proxy && typeof copy.proxy === 'object') {
-    copy.proxy = { ...copy.proxy };
-    delete copy.proxy.password;
-  }
-  if (Array.isArray(copy.jumpHosts)) {
-    copy.jumpHosts = copy.jumpHosts.map((jh) => {
-      if (!jh || typeof jh !== 'object') return jh;
-      const jc = { ...jh };
-      delete jc.password;
-      delete jc.passphrase;
-      return jc;
-    });
-  }
-  return copy;
+  return vaultUtils.decryptSecretString(val, getVaultContext());
 }
 
 function protectSessionSecrets(session, existingRaw = null) {
-  if (!session || typeof session !== 'object') return session;
-  const copy = { ...session };
-  if ('password' in copy || existingRaw?.password) {
-    copy.password = encryptSecretString(copy.password || '', existingRaw?.password || '');
-  }
-  if ('passphrase' in copy || existingRaw?.passphrase) {
-    copy.passphrase = encryptSecretString(copy.passphrase || '', existingRaw?.passphrase || '');
-  }
-  if (copy.proxy && typeof copy.proxy === 'object') {
-    copy.proxy = { ...copy.proxy };
-    if ('password' in copy.proxy || existingRaw?.proxy?.password) {
-      copy.proxy.password = encryptSecretString(copy.proxy.password || '', existingRaw?.proxy?.password || '');
-    }
-  }
-  if (Array.isArray(copy.jumpHosts)) {
-    const rawJumps = Array.isArray(existingRaw?.jumpHosts) ? existingRaw.jumpHosts : [];
-    copy.jumpHosts = copy.jumpHosts.map((jh, idx) => {
-      if (!jh || typeof jh !== 'object') return jh;
-      const jc = { ...jh };
-      const rj = rawJumps[idx] || {};
-      if ('password' in jc || rj.password) {
-        jc.password = encryptSecretString(jc.password || '', rj.password || '');
-      }
-      if ('passphrase' in jc || rj.passphrase) {
-        jc.passphrase = encryptSecretString(jc.passphrase || '', rj.passphrase || '');
-      }
-      return jc;
-    });
-  }
-  return copy;
+  return vaultUtils.protectSessionSecrets(session, existingRaw, getVaultContext());
 }
 
 function unprotectSessionSecrets(session) {
-  if (!session || typeof session !== 'object') return session;
-  const copy = { ...session };
-  if (typeof copy.password === 'string' && copy.password) {
-    copy.password = decryptSecretString(copy.password);
-  }
-  if (typeof copy.passphrase === 'string' && copy.passphrase) {
-    copy.passphrase = decryptSecretString(copy.passphrase);
-  }
-  if (copy.proxy && typeof copy.proxy === 'object') {
-    copy.proxy = { ...copy.proxy };
-    if (typeof copy.proxy.password === 'string' && copy.proxy.password) {
-      copy.proxy.password = decryptSecretString(copy.proxy.password);
-    }
-  }
-  if (Array.isArray(copy.jumpHosts)) {
-    copy.jumpHosts = copy.jumpHosts.map((jh) => {
-      if (!jh || typeof jh !== 'object') return jh;
-      const jc = { ...jh };
-      if (typeof jc.password === 'string' && jc.password) {
-        jc.password = decryptSecretString(jc.password);
-      }
-      if (typeof jc.passphrase === 'string' && jc.passphrase) {
-        jc.passphrase = decryptSecretString(jc.passphrase);
-      }
-      return jc;
-    });
-  }
-  return copy;
-}
-
-function hasPlaintextSessionSecret(obj) {
-  if (!obj || typeof obj !== 'object') return false;
-  const isPlain = (v) => typeof v === 'string' && v.length > 0 && !isEncryptedToken(v);
-  if (isPlain(obj.password) || isPlain(obj.passphrase)) return true;
-  if (obj.proxy && isPlain(obj.proxy.password)) return true;
-  if (Array.isArray(obj.jumpHosts)) {
-    for (const jh of obj.jumpHosts) {
-      if (jh && (isPlain(jh.password) || isPlain(jh.passphrase))) return true;
-    }
-  }
-  return false;
+  return vaultUtils.unprotectSessionSecrets(session, getVaultContext());
 }
 
 function ensureStoreSecretsProtected(store) {
   let dirty = false;
   if (!store || typeof store !== 'object') return false;
+  const meta = store.masterKey && typeof store.masterKey === 'object' ? store.masterKey : { enabled: false };
+  const canEncrypt = !meta.enabled || Boolean(masterKeyBuffer);
+  const ctx = {
+    masterEnabled: Boolean(meta.enabled),
+    masterKeyBuffer
+  };
 
-  if (Array.isArray(store.sessions)) {
+  if (canEncrypt && Array.isArray(store.sessions)) {
     store.sessions = store.sessions.map((s) => {
       if (hasPlaintextSessionSecret(s)) {
         dirty = true;
-        return protectSessionSecrets(s, s);
+        return vaultUtils.protectSessionSecrets(s, s, ctx);
       }
       return s;
     });
   }
 
-  if (store.sessionPresets && typeof store.sessionPresets === 'object' && !Array.isArray(store.sessionPresets)) {
+  if (canEncrypt && store.sessionPresets && typeof store.sessionPresets === 'object' && !Array.isArray(store.sessionPresets)) {
     for (const [k, v] of Object.entries(store.sessionPresets)) {
       if (hasPlaintextSessionSecret(v)) {
         dirty = true;
-        store.sessionPresets[k] = protectSessionSecrets(v, v);
+        store.sessionPresets[k] = vaultUtils.protectSessionSecrets(v, v, ctx);
       }
     }
   }
@@ -1004,11 +672,11 @@ function ensureStoreSecretsProtected(store) {
     store.lastSessions = cleaned;
   }
 
-  if (Array.isArray(store.tunnels)) {
+  if (canEncrypt && Array.isArray(store.tunnels)) {
     store.tunnels = store.tunnels.map((t) => {
       if (hasPlaintextSessionSecret(t)) {
         dirty = true;
-        return protectSessionSecrets(t, t);
+        return vaultUtils.protectSessionSecrets(t, t, ctx);
       }
       return t;
     });
@@ -1052,10 +720,40 @@ function saveCredentials(list) {
     if (!masterKeyBuffer) {
       throw new Error('Credentials store is locked. Please unlock with your Master Password.');
     }
-    writeStoreSection('credentials.json', encryptJsonWithMode(cleanList, masterKeyBuffer, 'master'));
+    const lockTags = computeCredentialLockTags(cleanList, meta.salt);
+    writeStoreSection(
+      'credentials.json',
+      encryptJsonWithMode(cleanList, masterKeyBuffer, 'master', { lockTags })
+    );
   } else {
     writeStoreSection('credentials.json', encryptJsonWithMode(cleanList, getPortableVaultKey(), 'portable'));
   }
+}
+
+function lockMasterVault() {
+  const meta = loadMasterMeta();
+  if (!meta?.enabled) {
+    return { ok: true, hasMasterPassword: false, unlocked: true };
+  }
+  if (masterKeyBuffer) {
+    try { masterKeyBuffer.fill(0); } catch {}
+    masterKeyBuffer = null;
+  }
+  for (const entry of terminals.values()) {
+    if (entry && entry.config) {
+      entry.config = stripSessionSecrets(entry.config);
+    }
+  }
+  const payload = {
+    ok: true,
+    hasMasterPassword: true,
+    unlocked: false,
+    sessions: loadSessions(),
+    presets: loadSessionPresets(),
+    tunnels: loadTunnels().map((t) => ({ ...t, ...getTunnelRuntimeSnapshot(t.id) }))
+  };
+  sendToRenderer('credentials:locked', payload);
+  return payload;
 }
 
 // Parse NovaX JSON sessions export
@@ -2501,6 +2199,17 @@ function createWindow() {
     mainWindow.setIcon(appIcon);
   }
 
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    openSafeExternalUrl(url);
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (url !== mainWindow.webContents.getURL()) {
+      event.preventDefault();
+      openSafeExternalUrl(url);
+    }
+  });
+
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   if (process.argv.includes('--smoke-test')) {
@@ -2526,16 +2235,18 @@ function createWindow() {
           errors,
           nodePtyLoaded: Boolean(nodePty),
           isPackaged: app.isPackaged,
-          portableIniPath: activeIniFilePath || getPreferredIniPath()
+          portableIniPath: iniManager.getActiveIniPath() || getPreferredIniPath()
         };
         if (process.env.SMOKE_JSON) {
           fs.writeFileSync(process.env.SMOKE_JSON, JSON.stringify(report, null, 2), 'utf8');
         }
+        iniManager.flushSync(false);
         app.exit(errors.length > 0 || !summary.hasTerminal ? 1 : 0);
       } catch (err) {
         if (process.env.SMOKE_JSON) {
           fs.writeFileSync(process.env.SMOKE_JSON, JSON.stringify({ fatal: err.message, stack: err.stack, errors }, null, 2), 'utf8');
         }
+        iniManager.flushSync(false);
         app.exit(1);
       }
     });
@@ -2564,7 +2275,7 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
     compression: { kind: 'bool', remoteOnly: true },
     sshKeepalive: { kind: 'bool', remoteOnly: true },
     followFolder: { kind: 'bool', remoteOnly: true },
-    browserType: { kind: 'enum', values: ['sftp', 'scp', 'none'], types: ['ssh'] },
+    browserType: { kind: 'enum', values: ['sftp', 'none'], types: ['ssh'] },
     colorScheme: { kind: 'string' },
     scrollback: { kind: 'number', min: 100, max: 200000 },
     fontSize: { kind: 'number', min: 6, max: 48 },
@@ -2852,7 +2563,7 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
       const mergedFolder = targetFolder
         ? (rawItem.folder ? `${targetFolder}/${rawItem.folder}` : targetFolder)
         : (rawItem.folder || '');
-      const item = { ...rawItem, folder: mergedFolder };
+      const item = normalizeSessionBrowserType({ ...rawItem, folder: mergedFolder });
       if (mergedFolder) extraFolders.add(mergedFolder);
       const existingIdx = current.findIndex((s) => s.name === item.name && s.folder === item.folder);
       if (existingIdx >= 0) current[existingIdx] = { ...current[existingIdx], ...item };
@@ -3018,8 +2729,21 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
     const key = verifyMasterPassword(password, meta);
     if (!key) return { ok: false, error: 'Incorrect Master Password.' };
     masterKeyBuffer = key;
-    return { ok: true, credentials: loadCredentials(), sessions: loadSessions(), presets: loadSessionPresets() };
+    const creds = loadCredentials();
+    const rawCreds = getPortableStore().credentials;
+    if (rawCreds?.encrypted && rawCreds?.mode === 'master' && !Array.isArray(rawCreds.lockTags)) {
+      try { saveCredentials(creds); } catch {}
+    }
+    return {
+      ok: true,
+      credentials: creds,
+      sessions: loadSessions(),
+      presets: loadSessionPresets(),
+      tunnels: loadTunnels().map((t) => ({ ...t, ...getTunnelRuntimeSnapshot(t.id) }))
+    };
   });
+
+  ipcMain.handle('credentials:lock', () => lockMasterVault());
 
   ipcMain.handle('credentials:setMasterPassword', (_event, { currentPassword, newPassword }) => {
     if (!newPassword || String(newPassword).length < 4) {
@@ -3034,6 +2758,7 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
     const currentList = loadCredentials();
     const currentSessions = loadSessions();
     const currentPresets = loadSessionPresets();
+    const currentTunnels = loadTunnels();
     const salt = crypto.randomBytes(16).toString('hex');
     const newKey = deriveMasterKey(newPassword, salt);
     masterKeyBuffer = newKey;
@@ -3045,6 +2770,7 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
     saveCredentials(currentList);
     saveSessions(currentSessions);
     saveAllSessionPresets(currentPresets);
+    saveTunnels(currentTunnels);
     return { ok: true };
   });
 
@@ -3058,11 +2784,16 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
     const currentList = loadCredentials();
     const currentSessions = loadSessions();
     const currentPresets = loadSessionPresets();
+    const currentTunnels = loadTunnels();
     saveMasterMeta({ enabled: false });
+    if (masterKeyBuffer) {
+      try { masterKeyBuffer.fill(0); } catch {}
+    }
     masterKeyBuffer = null;
     saveCredentials(currentList);
     saveSessions(currentSessions);
     saveAllSessionPresets(currentPresets);
+    saveTunnels(currentTunnels);
     return { ok: true };
   });
 
@@ -3587,7 +3318,7 @@ const activeTunnels = new Map();
 
 function loadTunnels() {
   const raw = readJsonList('tunnels.json', () => []);
-  return raw.map((t) => revealSessionSecrets(t));
+  return raw.map((t) => unprotectSessionSecrets(t));
 }
 
 function saveTunnels(list) {
@@ -4379,12 +4110,20 @@ function startSshTunnel(tunnelConfig) {
     return 0;
   };
 
-  ipcMain.handle('app:openExternal', (_event, url) => {
-    const target = String(url || '').trim();
-    if (!/^https:\/\//i.test(target)) return { ok: false, error: 'Invalid URL' };
-    shell.openExternal(target);
+function openSafeExternalUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, error: 'Invalid URL protocol' };
+    }
+    shell.openExternal(parsed.toString());
     return { ok: true };
-  });
+  } catch {
+    return { ok: false, error: 'Invalid URL' };
+  }
+}
+
+  ipcMain.handle('app:openExternal', (_event, url) => openSafeExternalUrl(url));
 
   ipcMain.handle('app:checkUpdate', async () => {
     const currentVersion = app.getVersion();
@@ -4620,6 +4359,7 @@ function startSshTunnel(tunnelConfig) {
   });
 
   app.on('before-quit', () => {
+    iniManager.flushSync(false);
     stopAllTraceroutes();
     for (const id of [...activeTunnels.keys()]) {
       stopSshTunnel(id);

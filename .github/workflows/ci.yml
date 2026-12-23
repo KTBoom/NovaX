@@ -25,3 +25,9 @@ jobs:
 
       - name: Run Network Tools Suite tests
         run: node scripts/test-net-tools.js
+
+      - name: Run INI Store tests
+        run: node scripts/test-ini-store.js
+
+      - name: Run Vault & Lock tests
+        run: node scripts/test-vault-lock.js
