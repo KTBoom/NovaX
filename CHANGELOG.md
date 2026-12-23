@@ -4,6 +4,15 @@ All notable changes to **NovaX** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-24
+
+### Changed
+- **Single Source of Truth for Passwords (`[Credentials]` Vault Only)**:
+  - Saved sessions in `[Sessions]` no longer store a duplicate `"password"` field.
+  - Sessions linked to a Vault credential (`credentialId`) now store only the reference and resolve the live password from `[Credentials]` at connect time — updating a password in Password Vault immediately takes effect across all linked sessions.
+  - Inline passwords entered directly in Session Settings are automatically migrated into the encrypted `[Credentials]` Vault, and legacy `"password"` fields in existing `NovaX.ini` `[Sessions]` are automatically cleaned up upon load/unlock without losing any passwords.
+  - Session Settings disables and clearly labels the Password field (`Using Vault credential: ...`) when a Vault credential is selected.
+
 ## [0.4.0] - 2026-12-23
 
 ### Added
@@ -86,6 +95,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - 4-mode Split Terminal (Single, 2-Vertical, 2-Horizontal, 2x2 Quad Grid), MultiExec, Remote Monitoring bar, and customizable terminal color themes.
 - Single-file `NovaX.ini` portable storage with automatic AES-256-GCM credential encryption and optional Master Password (`scrypt` + `AES-256-GCM`).
 
+[0.4.1]: https://github.com/KTBoom/NovaX/releases/tag/v0.4.1
 [0.4.0]: https://github.com/KTBoom/NovaX/releases/tag/v0.4.0
 [0.3.1]: https://github.com/KTBoom/NovaX/releases/tag/v0.3.1
 [0.3.0]: https://github.com/KTBoom/NovaX/releases/tag/v0.3.0
