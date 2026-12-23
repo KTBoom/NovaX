@@ -4,6 +4,31 @@ All notable changes to **NovaX** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-23
+
+### Added
+- **Terminal GPU Acceleration (WebGL) & Unicode 11**:
+  - Added `@xterm/addon-webgl` with lazy per-pane context management (capped at 8 active contexts, pre-detach disposal in MultiExec, automatic DOM fallback on `onContextLoss`) and live toggle in **Settings → Terminal**.
+  - Added `@xterm/addon-unicode11` for accurate wide-character and box-drawing alignment in `tmux`, `btop`, and modern CLI apps.
+- **Master Password Lock & Idle Auto-Lock**:
+  - Added manual **Lock Now / Lock Vault** buttons, `Ctrl+K` Command Palette action, and configurable **Auto-lock Master Password when idle** timer (`Off`, `5`, `15`, `30`, `60` minutes; default `15` min).
+  - Locking zeroes out the Master Key and scrubs decrypted passwords from Main & Renderer memory without disconnecting active terminal tabs, and automatically prompts to unlock when launching, reconnecting, duplicating, or editing locked sessions.
+- **SSH Tunneling Reliability (Proxy, Jump Hosts & Auto-Reconnect)**:
+  - Extracted shared `src/ssh-transport.js` so SSH Tunnels inherit HTTP/SOCKS5/SSH-forwarding proxies and multi-hop Jump Hosts from linked Saved Sessions and cleanly release all transport sockets on stop.
+  - Added **Auto-reconnect on drop** with capped exponential backoff (`2s` → `30s` with jitter), route/status badges, and fatal-error detection (auth failures, `EADDRINUSE`, host-key rejections, or locked vault).
+- **Modular Core & Expanded Unit Tests**:
+  - Extracted zero-dependency `src/ini-store.js` (hybrid 250ms debounced disk writes + immediate `flushSync()` for secrets and shutdown), `src/vault-utils.js`, and `src/ssh-transport.js` with full CI test coverage (`test-ini-store.js`, `test-vault-lock.js`, `test-ssh-transport.js`).
+
+### Changed
+- **Electron Security Hardening**: Added strict Content-Security-Policy (CSP), blocked unexpected window navigation/popups, and routed terminal `WebLinksAddon` clicks through validated `http:` / `https:` external URL opening.
+- **SFTP Mode Cleanup**: Removed the unwired `SCP` option from Session Settings and Bulk Edit (leaving `SFTP` / `Off`) and automatically normalized legacy `browserType: "scp"` entries to `"sftp"`.
+- Removed unused `ssh2-sftp-client` dependency to slim down the portable build.
+
+### Fixed
+- Fixed `ReferenceError` in `loadTunnels()` (`revealSessionSecrets` → `unprotectSessionSecrets`) and included `Tunnels` in Master Password re-keying and vault lock/unlock flows.
+- Fixed fail-closed encryption so saving new plaintext secrets while Master Password is locked prompts for unlock instead of silently downgrading to `ENC1:`.
+- Fixed duplicate `app:` key in `src/preload.js` so `app.exit`, `app.checkUpdate`, and `app.openExternal` are all properly exposed.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added
@@ -46,6 +71,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - 4-mode Split Terminal (Single, 2-Vertical, 2-Horizontal, 2x2 Quad Grid), MultiExec, Remote Monitoring bar, and customizable terminal color themes.
 - Single-file `NovaX.ini` portable storage with automatic AES-256-GCM credential encryption and optional Master Password (`scrypt` + `AES-256-GCM`).
 
+[0.3.1]: https://github.com/KTBoom/NovaX/releases/tag/v0.3.1
 [0.3.0]: https://github.com/KTBoom/NovaX/releases/tag/v0.3.0
 [0.2.0]: https://github.com/KTBoom/NovaX/releases/tag/v0.2.0
 [0.1.0]: https://github.com/KTBoom/NovaX/releases/tag/v0.1.0
