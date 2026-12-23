@@ -14,6 +14,12 @@ const {
   normalizeSessionBrowserType
 } = require('./ini-store');
 const vaultUtils = require('./vault-utils');
+const {
+  resolveSshTransport,
+  closeTransport,
+  computeReconnectDelayMs,
+  isFatalTunnelError
+} = require('./ssh-transport');
 
 const hostAppDataDir = (() => {
   try {
@@ -1297,95 +1303,6 @@ function buildSshConnectOpts(node, resolvedUsername, resolvedPassword) {
   return opts;
 }
 
-function connectOverHttpProxy(proxy, targetHost, targetPort) {
-  return new Promise((resolve, reject) => {
-    const sock = net.connect(Number(proxy.port) || 8080, proxy.host, () => {
-      let req = `CONNECT ${targetHost}:${targetPort} HTTP/1.1\r\nHost: ${targetHost}:${targetPort}\r\n`;
-      if (proxy.login) {
-        const token = Buffer.from(`${proxy.login}:${proxy.password || ''}`).toString('base64');
-        req += `Proxy-Authorization: Basic ${token}\r\n`;
-      }
-      req += '\r\n';
-      sock.write(req);
-    });
-    sock.once('data', (chunk) => {
-      const line = chunk.toString('utf8').split('\r\n')[0] || '';
-      if (/^HTTP\/\d\.\d\s+200/i.test(line)) resolve(sock);
-      else {
-        sock.destroy();
-        reject(new Error(`HTTP Proxy error: ${line}`));
-      }
-    });
-    sock.once('error', reject);
-  });
-}
-
-function connectOverSocks5Proxy(proxy, targetHost, targetPort) {
-  return new Promise((resolve, reject) => {
-    const sock = net.connect(Number(proxy.port) || 1080, proxy.host, () => {
-      const methods = proxy.login ? Buffer.from([0x05, 0x02, 0x00, 0x02]) : Buffer.from([0x05, 0x01, 0x00]);
-      sock.write(methods);
-    });
-    let stage = 'greeting';
-    const onData = (buf) => {
-      if (stage === 'greeting') {
-        if (buf[0] !== 0x05 || buf[1] === 0xff) {
-          sock.destroy();
-          return reject(new Error('SOCKS5 handshake rejected'));
-        }
-        if (buf[1] === 0x02) {
-          stage = 'auth';
-          const u = Buffer.from(proxy.login || '');
-          const p = Buffer.from(proxy.password || '');
-          sock.write(Buffer.concat([Buffer.from([0x01, u.length]), u, Buffer.from([p.length]), p]));
-        } else {
-          stage = 'connect';
-          const h = Buffer.from(targetHost);
-          const portBuf = Buffer.alloc(2);
-          portBuf.writeUInt16BE(Number(targetPort) || 22);
-          sock.write(Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x03, h.length]), h, portBuf]));
-        }
-      } else if (stage === 'auth') {
-        if (buf[1] !== 0x00) {
-          sock.destroy();
-          return reject(new Error('SOCKS5 authentication failed'));
-        }
-        stage = 'connect';
-        const h = Buffer.from(targetHost);
-        const portBuf = Buffer.alloc(2);
-        portBuf.writeUInt16BE(Number(targetPort) || 22);
-        sock.write(Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x03, h.length]), h, portBuf]));
-      } else if (stage === 'connect') {
-        sock.removeListener('data', onData);
-        if (buf[1] !== 0x00) {
-          sock.destroy();
-          return reject(new Error(`SOCKS5 connect failed (code ${buf[1]})`));
-        }
-        resolve(sock);
-      }
-    };
-    sock.on('data', onData);
-    sock.once('error', reject);
-  });
-}
-
-function forwardThroughSshJump(jumpNode, targetHost, targetPort, jumpClients, sockInput = null) {
-  return new Promise((resolve, reject) => {
-    const jc = new SshClient();
-    jumpClients.push(jc);
-    jc.on('ready', () => {
-      jc.forwardOut('127.0.0.1', 0, targetHost, Number(targetPort) || 22, (err, stream) => {
-        if (err) reject(err);
-        else resolve(stream);
-      });
-    });
-    jc.on('error', reject);
-    const opts = buildSshConnectOpts(jumpNode);
-    if (sockInput) opts.sock = sockInput;
-    jc.connect(opts);
-  });
-}
-
 function openSshTerminal({ tabId, config, cols = 100, rows = 30 }) {
   closeTerminal(tabId);
   const client = new SshClient();
@@ -1543,44 +1460,19 @@ function openSshTerminal({ tabId, config, cols = 100, rows = 30 }) {
 
     (async () => {
       try {
-        let transportSock = null;
-        const hops = Array.isArray(config.jumpHosts) ? config.jumpHosts.filter((h) => h.host) : [];
-
-        // 1. Optional Proxy Layer (SSH forwarding / HTTP / SOCKS5)
-        if (config.proxy && config.proxy.type && config.proxy.type !== 'none' && config.proxy.host) {
-          const firstTarget = hops.length > 0 ? hops[0] : { host: config.host, port: config.port || 22 };
-          sendToRenderer('term:data', { tabId, data: `\x1b[36m[Proxy] Connecting via ${config.proxy.type} (${config.proxy.host}:${config.proxy.port})...\x1b[0m\r\n` });
-          if (config.proxy.type === 'ssh_forwarding') {
-            transportSock = await forwardThroughSshJump(
-              { host: config.proxy.host, port: config.proxy.port || 22, username: config.proxy.login || 'root', password: config.proxy.password || '' },
-              firstTarget.host,
-              firstTarget.port || 22,
-              entry.jumpClients
-            );
-          } else if (config.proxy.type === 'http') {
-            transportSock = await connectOverHttpProxy(config.proxy, firstTarget.host, firstTarget.port || 22);
-            entry.proxySocket = transportSock;
-          } else if (config.proxy.type === 'socks5') {
-            transportSock = await connectOverSocks5Proxy(config.proxy, firstTarget.host, firstTarget.port || 22);
-            entry.proxySocket = transportSock;
+        const transport = await resolveSshTransport({
+          target: { host: config.host, port: config.port || 22 },
+          proxy: config.proxy,
+          jumpHosts: config.jumpHosts,
+          createSshClient: () => new SshClient(),
+          buildSshConnectOpts,
+          onProgress: ({ message }) => {
+            sendToRenderer('term:data', { tabId, data: `\x1b[36m${message}\x1b[0m\r\n` });
           }
-        }
-
-        // 2. Multi-hop SSH Gateway (Jump Hosts)
-        for (let i = 0; i < hops.length; i++) {
-          const hop = hops[i];
-          const nextTarget = i + 1 < hops.length ? hops[i + 1] : { host: config.host, port: config.port || 22 };
-          sendToRenderer('term:data', { tabId, data: `\x1b[36m[Jump Host ${i + 1}/${hops.length}] Hopping through ${hop.username || 'root'}@${hop.host}:${hop.port || 22}...\x1b[0m\r\n` });
-          transportSock = await forwardThroughSshJump(
-            hop,
-            nextTarget.host,
-            nextTarget.port || 22,
-            entry.jumpClients,
-            transportSock
-          );
-        }
-
-        if (transportSock) connectOpts.sock = transportSock;
+        });
+        entry.jumpClients = transport.jumpClients;
+        entry.proxySocket = transport.proxySocket;
+        if (transport.sock) connectOpts.sock = transport.sock;
         client.connect(connectOpts);
       } catch (err) {
         sendToRenderer('term:data', { tabId, data: `\r\n\x1b[31mGateway/Proxy error: ${err.message}\x1b[0m\r\n` });
@@ -3333,31 +3225,53 @@ function saveTunnels(list) {
 
 function getTunnelRuntimeSnapshot(id) {
   const rt = activeTunnels.get(id);
-  if (!rt) return { status: 'stopped', activeConns: 0, error: '' };
-  return { status: rt.status, activeConns: rt.activeConns || 0, error: rt.error || '' };
+  if (!rt) {
+    return { status: 'stopped', activeConns: 0, error: '', reconnectAttempt: 0, nextRetrySec: 0 };
+  }
+  return {
+    status: rt.status,
+    activeConns: rt.activeConns || 0,
+    error: rt.error || '',
+    reconnectAttempt: rt.reconnectAttempt || 0,
+    nextRetrySec: rt.nextRetrySec || 0
+  };
 }
 
 function emitTunnelStatus(id) {
   sendToRenderer('tunnels:status', { id, ...getTunnelRuntimeSnapshot(id) });
 }
 
-function stopSshTunnel(id) {
-  const rt = activeTunnels.get(id);
-  if (!rt) return { ok: true };
-  activeTunnels.delete(id);
+function cleanupTunnelResources(rt) {
+  if (!rt) return;
   try {
     if (rt.sockets) {
       for (const s of rt.sockets) {
         try { s.destroy(); } catch {}
       }
+      rt.sockets.clear();
     }
     if (rt.server) {
       try { rt.server.close(); } catch {}
+      rt.server = null;
     }
     if (rt.client) {
       try { rt.client.end(); } catch {}
     }
+    closeTransport({ jumpClients: rt.jumpClients, proxySocket: rt.proxySocket });
+    rt.proxySocket = null;
   } catch {}
+}
+
+function stopSshTunnel(id) {
+  const rt = activeTunnels.get(id);
+  if (!rt) return { ok: true };
+  rt.stopping = true;
+  if (rt.reconnectTimer) {
+    clearTimeout(rt.reconnectTimer);
+    rt.reconnectTimer = null;
+  }
+  activeTunnels.delete(id);
+  cleanupTunnelResources(rt);
   emitTunnelStatus(id);
   return { ok: true };
 }
@@ -3447,11 +3361,23 @@ function handleSocks5Client(sock, sshClient, rt, onConnDelta) {
   sock.on('data', onData);
 }
 
-function startSshTunnel(tunnelConfig) {
+function startSshTunnel(tunnelConfig, opts = {}) {
   const id = tunnelConfig?.id;
   if (!id) return Promise.resolve({ ok: false, error: 'Missing tunnel ID.' });
-  stopSshTunnel(id);
 
+  const prev = activeTunnels.get(id);
+  if (prev) {
+    prev.stopping = true;
+    if (prev.reconnectTimer) {
+      clearTimeout(prev.reconnectTimer);
+      prev.reconnectTimer = null;
+    }
+    cleanupTunnelResources(prev);
+    activeTunnels.delete(id);
+  }
+
+  const attempt = Math.max(0, Number(opts.attempt) || 0);
+  const autoReconnect = tunnelConfig.autoReconnect !== false;
   const client = new SshClient();
   const rt = {
     id,
@@ -3459,7 +3385,13 @@ function startSshTunnel(tunnelConfig) {
     client,
     server: null,
     sockets: new Set(),
-    status: 'connecting',
+    jumpClients: [],
+    proxySocket: null,
+    reconnectTimer: null,
+    reconnectAttempt: attempt,
+    nextRetrySec: 0,
+    stopping: false,
+    status: attempt > 0 ? 'reconnecting' : 'connecting',
     activeConns: 0,
     error: ''
   };
@@ -3481,21 +3413,49 @@ function startSshTunnel(tunnelConfig) {
       }
     };
 
-    const fail = (msg) => {
-      if (activeTunnels.get(id) === rt) {
-        rt.status = 'error';
-        rt.error = msg;
-        try { if (rt.server) rt.server.close(); } catch {}
-        try { rt.client.end(); } catch {}
+    const scheduleReconnectOrFail = (msg, wasRunning = false) => {
+      if (activeTunnels.get(id) !== rt || rt.stopping) return;
+      cleanupTunnelResources(rt);
+
+      const canRetry = autoReconnect && !isFatalTunnelError(msg);
+      if (canRetry) {
+        const nextAttempt = (wasRunning ? 0 : (rt.reconnectAttempt || 0)) + 1;
+        const delayMs = computeReconnectDelayMs(nextAttempt);
+        rt.status = 'reconnecting';
+        rt.reconnectAttempt = nextAttempt;
+        rt.nextRetrySec = Math.max(1, Math.round(delayMs / 1000));
+        rt.activeConns = 0;
+        rt.error = msg || 'Connection lost';
         emitTunnelStatus(id);
+        rt.reconnectTimer = setTimeout(() => {
+          if (activeTunnels.get(id) !== rt || rt.stopping) return;
+          const latest = loadTunnels().find((t) => t.id === id) || tunnelConfig;
+          startSshTunnel(latest, { attempt: nextAttempt }).catch(() => {});
+        }, delayMs);
+        finish({ ok: false, error: msg, reconnecting: true });
+        return;
       }
+
+      rt.status = 'error';
+      rt.error = msg;
+      rt.activeConns = 0;
+      rt.nextRetrySec = 0;
+      emitTunnelStatus(id);
       finish({ ok: false, error: msg });
+    };
+
+    const fail = (msg) => {
+      const wasRunning = rt.status === 'running';
+      scheduleReconnectOrFail(msg, wasRunning);
     };
 
     client.on('error', (err) => fail(err.message || 'SSH connection error'));
     client.on('close', () => {
-      if (activeTunnels.get(id) === rt && rt.status !== 'error') {
-        stopSshTunnel(id);
+      if (activeTunnels.get(id) !== rt || rt.stopping) return;
+      if (rt.status === 'running') {
+        scheduleReconnectOrFail('SSH connection closed', true);
+      } else if (rt.status === 'connecting') {
+        scheduleReconnectOrFail('SSH connection closed before ready', false);
       }
     });
 
@@ -3542,6 +3502,8 @@ function startSshTunnel(tunnelConfig) {
         server.listen(localPort, bindAddr, () => {
           rt.status = 'running';
           rt.error = '';
+          rt.reconnectAttempt = 0;
+          rt.nextRetrySec = 0;
           emitTunnelStatus(id);
           finish({ ok: true });
         });
@@ -3572,6 +3534,8 @@ function startSshTunnel(tunnelConfig) {
           if (err) return fail(`Remote forward ${remoteHost}:${remotePort}: ${err.message}`);
           rt.status = 'running';
           rt.error = '';
+          rt.reconnectAttempt = 0;
+          rt.nextRetrySec = 0;
           emitTunnelStatus(id);
           finish({ ok: true });
         });
@@ -3584,22 +3548,33 @@ function startSshTunnel(tunnelConfig) {
     let resolvedPass = tunnelConfig.password || tunnelConfig.sshPassword || '';
     let resolvedKeyPath = tunnelConfig.privateKeyPath || tunnelConfig.sshPrivateKeyPath || '';
     let resolvedPassphrase = tunnelConfig.passphrase || '';
-    if (tunnelConfig.sessionId) {
-      const matchedSess = loadSessions().find((s) => s.id === tunnelConfig.sessionId);
-      if (matchedSess) {
-        if (!resolvedPass && matchedSess.password) resolvedPass = matchedSess.password;
-        if (!resolvedKeyPath && matchedSess.privateKeyPath) {
-          resolvedKeyPath = matchedSess.privateKeyPath;
-          if (!resolvedPassphrase && matchedSess.passphrase) resolvedPassphrase = matchedSess.passphrase;
-        }
-        if (matchedSess.credentialId && !resolvedPass) {
-          const cred = loadCredentials().find((c) => c.id === matchedSess.credentialId);
-          if (cred) {
-            if (!resolvedUser) resolvedUser = cred.username;
-            if (!resolvedPass) resolvedPass = cred.password;
-          }
+    let resolvedProxy = tunnelConfig.proxy || null;
+    let resolvedJumpHosts = Array.isArray(tunnelConfig.jumpHosts) ? tunnelConfig.jumpHosts : [];
+    const matchedSess = tunnelConfig.sessionId
+      ? loadSessions().find((s) => s.id === tunnelConfig.sessionId)
+      : null;
+    if (matchedSess) {
+      if (!resolvedPass && matchedSess.password) resolvedPass = matchedSess.password;
+      if (!resolvedKeyPath && matchedSess.privateKeyPath) {
+        resolvedKeyPath = matchedSess.privateKeyPath;
+        if (!resolvedPassphrase && matchedSess.passphrase) resolvedPassphrase = matchedSess.passphrase;
+      }
+      if (!resolvedProxy && matchedSess.proxy) resolvedProxy = matchedSess.proxy;
+      if ((!resolvedJumpHosts || resolvedJumpHosts.length === 0) && Array.isArray(matchedSess.jumpHosts)) {
+        resolvedJumpHosts = matchedSess.jumpHosts;
+      }
+      if (matchedSess.credentialId && !resolvedPass) {
+        const cred = loadCredentials().find((c) => c.id === matchedSess.credentialId);
+        if (cred) {
+          if (!resolvedUser) resolvedUser = cred.username;
+          if (!resolvedPass) resolvedPass = cred.password;
         }
       }
+    }
+
+    if (loadMasterMeta()?.enabled && !masterKeyBuffer && (tunnelConfig.hasLockedSecret || matchedSess?.hasLockedSecret)) {
+      fail('Master Password vault is locked. Please unlock first.');
+      return;
     }
 
     let kbdUsed = false;
@@ -3622,11 +3597,27 @@ function startSshTunnel(tunnelConfig) {
       sshKeepalive: true
     }, resolvedUser, resolvedPass);
 
-    try {
-      client.connect(connectOpts);
-    } catch (err) {
-      fail(err.message || 'SSH connect error');
-    }
+    (async () => {
+      try {
+        const transport = await resolveSshTransport({
+          target: { host: tunnelConfig.sshHost, port: Number(tunnelConfig.sshPort) || 22 },
+          proxy: resolvedProxy,
+          jumpHosts: resolvedJumpHosts,
+          createSshClient: () => new SshClient(),
+          buildSshConnectOpts
+        });
+        if (activeTunnels.get(id) !== rt || rt.stopping) {
+          closeTransport(transport);
+          return;
+        }
+        rt.jumpClients = transport.jumpClients;
+        rt.proxySocket = transport.proxySocket;
+        if (transport.sock) connectOpts.sock = transport.sock;
+        client.connect(connectOpts);
+      } catch (err) {
+        fail(`Gateway/Proxy error: ${err.message || err}`);
+      }
+    })();
   });
 }
 
@@ -4348,8 +4339,13 @@ function openSafeExternalUrl(rawUrl) {
 
   if (!process.argv.includes('--smoke-test')) {
     setTimeout(() => {
+      const locked = Boolean(loadMasterMeta()?.enabled && !masterKeyBuffer);
+      const sessions = loadSessions();
       for (const tun of loadTunnels()) {
-        if (tun.autoStart) startSshTunnel(tun).catch(() => {});
+        if (!tun.autoStart) continue;
+        const linked = tun.sessionId ? sessions.find((s) => s.id === tun.sessionId) : null;
+        if (locked && (tun.hasLockedSecret || linked?.hasLockedSecret)) continue;
+        startSshTunnel(tun).catch(() => {});
       }
     }, 1500);
   }

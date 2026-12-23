@@ -1804,10 +1804,16 @@
         </div>
 
         <div class="modal-footer tunnel-wizard-footer">
-          <label class="checkbox-inline">
-            <input id="tun-autostart" type="checkbox" />
-            <span>Auto-start tunnel on NovaX launch</span>
-          </label>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+            <label class="checkbox-inline">
+              <input id="tun-autostart" type="checkbox" />
+              <span>Auto-start on launch</span>
+            </label>
+            <label class="checkbox-inline">
+              <input id="tun-autoreconnect" type="checkbox" checked />
+              <span>Auto-reconnect on drop</span>
+            </label>
+          </div>
           <div class="modal-btns">
             <button type="submit" id="btn-tun-save" class="moba-btn">Save</button>
             <button type="button" id="btn-tun-save-start" class="moba-btn primary">&#9654; Save &amp; Start</button>

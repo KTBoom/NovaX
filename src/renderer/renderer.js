@@ -5628,12 +5628,14 @@ function setupEvents() {
     await saveTunnelFromWizard(true);
   });
 
-  window.mobaApi.tunnels.onStatus(({ id, status, activeConns, error }) => {
+  window.mobaApi.tunnels.onStatus(({ id, status, activeConns, error, reconnectAttempt, nextRetrySec }) => {
     const item = state.tunnels.find((t) => t.id === id);
     if (item) {
       item.status = status;
       item.activeConns = activeConns;
       item.error = error;
+      item.reconnectAttempt = reconnectAttempt || 0;
+      item.nextRetrySec = nextRetrySec || 0;
       updateTunnelToolbarBadge();
       const modal = document.getElementById('tunnels-modal');
       if (modal && !modal.classList.contains('hidden')) {
@@ -6315,17 +6317,30 @@ function renderTunnelsList() {
       : `${t.remoteHost || '127.0.0.1'}:${t.remotePort || '?'}`;
     const arrow = mode === 'R' ? '◄━━━━━' : '━━━━━►';
     const modeLabel = mode === 'L' ? 'Local -L' : mode === 'R' ? 'Remote -R' : 'Dynamic -D';
+    const isReconnecting = status === 'reconnecting';
+    const linkedSess = t.sessionId ? state.sessions.find((s) => s.id === t.sessionId) : null;
+    const effProxy = t.proxy || linkedSess?.proxy || null;
+    const effHops = (Array.isArray(t.jumpHosts) && t.jumpHosts.length ? t.jumpHosts : linkedSess?.jumpHosts || []).filter((h) => h && h.host);
+    const routeBadges = [];
+    if (effProxy && effProxy.type && effProxy.type !== 'none' && effProxy.host) {
+      routeBadges.push(`<span class="t-auto-pill">via ${escapeHtmlSafe(effProxy.type.toUpperCase())} proxy</span>`);
+    }
+    if (effHops.length > 0) {
+      routeBadges.push(`<span class="t-auto-pill">via ${effHops.length} jump hop${effHops.length > 1 ? 's' : ''}</span>`);
+    }
     const statusText = isRunning
       ? `Running${t.activeConns ? ` • ${t.activeConns} conn${t.activeConns === 1 ? '' : 's'}` : ''}`
-      : isConnecting
-        ? 'Connecting...'
-        : status === 'error'
-          ? 'Error'
-          : 'Stopped';
+      : isReconnecting
+        ? `Reconnecting (#${t.reconnectAttempt || 1}${t.nextRetrySec ? ` in ${t.nextRetrySec}s` : ''})...`
+        : isConnecting
+          ? 'Connecting...'
+          : status === 'error'
+            ? 'Error'
+            : 'Stopped';
     const copyVal = mode === 'R' ? remoteEndpoint : localEndpoint;
 
     const card = document.createElement('div');
-    card.className = `t-card ${status}`;
+    card.className = `t-card ${isReconnecting ? 'connecting' : status}`;
     card.innerHTML = `
       <div class="t-card-head">
         <div class="t-card-title-wrap">
@@ -6333,6 +6348,8 @@ function renderTunnelsList() {
           <span class="t-card-name">${escapeHtmlSafe(t.name || 'Unnamed Tunnel')}</span>
           <span class="type-badge type-${mode}">${modeLabel}</span>
           ${t.autoStart ? '<span class="t-auto-pill">Auto-start</span>' : ''}
+          ${t.autoReconnect !== false ? '<span class="t-auto-pill">Auto-reconnect</span>' : ''}
+          ${routeBadges.join('')}
         </div>
         <div class="t-card-meta">
           <span class="t-status-text">${escapeHtmlSafe(statusText)}</span>
@@ -6358,7 +6375,7 @@ function renderTunnelsList() {
       <div class="t-card-foot">
         <button type="button" class="mini-btn btn-tun-copy" title="Copy endpoint address">Copy ${escapeHtmlSafe(copyVal)}</button>
         <div class="t-card-actions">
-          ${isRunning || isConnecting
+          ${isRunning || isConnecting || isReconnecting
             ? '<button type="button" class="moba-btn t-btn-stop btn-tun-stop">&#9632; Stop</button>'
             : '<button type="button" class="moba-btn t-btn-start btn-tun-start">&#9654; Start</button>'}
           <button type="button" class="moba-btn btn-tun-edit">Edit</button>
@@ -6376,6 +6393,12 @@ function renderTunnelsList() {
     });
 
     card.querySelector('.btn-tun-start')?.addEventListener('click', async () => {
+      if (isVaultLocked() && (t.hasLockedSecret || linkedSess?.hasLockedSecret)) {
+        openMasterPassModal('unlock', async () => {
+          await window.mobaApi.tunnels.start(t.id);
+        });
+        return;
+      }
       await window.mobaApi.tunnels.start(t.id);
     });
 
@@ -6501,6 +6524,8 @@ function openTunnelEditorModal(existing = null) {
   document.getElementById('tun-remote-host').value = existing?.remoteHost || '127.0.0.1';
   document.getElementById('tun-remote-port').value = existing?.remotePort || '';
   document.getElementById('tun-autostart').checked = Boolean(existing?.autoStart);
+  const autoReconnEl = document.getElementById('tun-autoreconnect');
+  if (autoReconnEl) autoReconnEl.checked = existing ? existing.autoReconnect !== false : true;
 
   setTunnelWizardMode(existing?.mode || 'L');
   document.getElementById('tunnel-editor-modal')?.classList.remove('hidden');
@@ -6527,7 +6552,8 @@ async function saveTunnelFromWizard(startAfterSave = false) {
     privateKeyPath: document.getElementById('tun-ssh-key').value.trim(),
     remoteHost: tunnelWizardMode === 'D' ? '' : (document.getElementById('tun-remote-host').value.trim() || '127.0.0.1'),
     remotePort: tunnelWizardMode === 'D' ? 0 : (Number(document.getElementById('tun-remote-port').value) || 0),
-    autoStart: document.getElementById('tun-autostart').checked
+    autoStart: document.getElementById('tun-autostart').checked,
+    autoReconnect: Boolean(document.getElementById('tun-autoreconnect')?.checked)
   };
 
   const saveTunnelPayload = async () => {

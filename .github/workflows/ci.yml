@@ -31,3 +31,6 @@ jobs:
 
       - name: Run Vault & Lock tests
         run: node scripts/test-vault-lock.js
+
+      - name: Run SSH Transport tests
+        run: node scripts/test-ssh-transport.js
