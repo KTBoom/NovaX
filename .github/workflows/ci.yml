@@ -34,3 +34,6 @@ jobs:
 
       - name: Run SSH Transport tests
         run: node scripts/test-ssh-transport.js
+
+      - name: Run Vault Entry Utils tests
+        run: node scripts/test-vault-entry-utils.js

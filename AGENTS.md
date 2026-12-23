@@ -17,6 +17,7 @@ node scripts/test-net-tools.js
 node scripts/test-ini-store.js
 node scripts/test-vault-lock.js
 node scripts/test-ssh-transport.js
+node scripts/test-vault-entry-utils.js
 npm run test:smoke
 ```
 

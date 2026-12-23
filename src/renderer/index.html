@@ -98,6 +98,10 @@
           </button>
 
           <div id="tools-popover" class="split-popover tools-popover hidden">
+            <button type="button" class="split-opt tools-opt" data-tool="vault">
+              <span class="split-ico">&#128274;</span>
+              <span>Password Vault (KeePass-style)</span>
+            </button>
             <button type="button" class="split-opt tools-opt" data-tool="ssh-keys">
               <span class="split-ico">&#128273;</span>
               <span>SSH Keys (Generate &amp; Deploy)</span>
@@ -192,6 +196,11 @@
             <span class="vtab-icon snippets">&#9889;</span>
             <span class="vtab-text">Macros</span>
           </button>
+
+          <button class="sidebar-tab" data-panel="vault" id="vtab-vault" title="Password Vault">
+            <span class="vtab-icon vault">&#128274;</span>
+            <span class="vtab-text">Vault</span>
+          </button>
         </div>
 
         <!-- Sidebar Content Stack -->
@@ -268,6 +277,26 @@
               <button type="button" id="btn-new-snippet" class="mini-btn snippets-add-btn" title="New Macro">+ New</button>
             </div>
             <div id="snippets-list" class="snippets-list"></div>
+          </section>
+
+          <!-- Password Vault Sidebar Panel -->
+          <section id="panel-vault" class="sidebar-panel">
+            <div class="sb-vault-header">
+              <input id="sb-vault-filter" type="text" placeholder="Filter vault..." autocomplete="off" />
+              <button type="button" id="btn-sb-vault-new" class="mini-btn snippets-add-btn" title="New Vault Entry">+</button>
+              <button type="button" id="btn-sb-vault-open-full" class="mini-btn" title="Open full 3-column Password Vault">&#10530;</button>
+            </div>
+            <div id="sb-vault-mp-warn" class="vault-mp-warn sb hidden">
+              <span>&#9888; No Master Password set</span>
+              <button type="button" id="btn-sb-vault-set-mp" class="mini-btn">Set</button>
+            </div>
+            <div id="sb-vault-locked" class="sb-vault-locked hidden">
+              <div class="sb-vault-lock-ico">&#128274;</div>
+              <div class="sb-vault-lock-title">Password Vault Locked</div>
+              <div class="sb-vault-lock-sub">Unlock with your Master Password to view and copy saved credentials.</div>
+              <button type="button" id="btn-sb-vault-unlock" class="moba-btn primary">Unlock Vault</button>
+            </div>
+            <div id="sb-vault-list" class="sb-vault-list"></div>
           </section>
         </div>
       </aside>
@@ -1020,85 +1049,204 @@
     </div>
   </div>
 
-  <!-- NovaX Passwords & Credentials Settings Modal -->
+  <!-- NovaX Password Vault (KeePass-Style 3-Column Manager) -->
   <div id="credentials-modal" class="modal-backdrop hidden">
-    <div class="modal icon-picker-modal" style="width:680px">
-      <div class="modal-header icon-picker-header">
+    <div class="modal vault-modal">
+      <div class="modal-header vault-header">
         <div class="modal-title-wrap">
-          <h2>NovaX passwords settings</h2>
+          <span class="modal-title-icon">&#128274;</span>
+          <h2>NovaX Password Vault</h2>
+          <span id="vault-clip-pill" class="vault-clip-pill hidden"></span>
         </div>
-        <button id="btn-cred-close" class="mini-btn">x</button>
+        <div class="vault-header-actions">
+          <input id="vault-search" class="vault-search-input" type="text" placeholder="Search title, username, URL, notes..." autocomplete="off" />
+          <button type="button" id="btn-cred-new" class="moba-btn primary">+ New Entry</button>
+          <button type="button" id="btn-cred-close" class="mini-btn">x</button>
+        </div>
       </div>
-      <div class="modal-body" style="gap:10px">
-        <div class="cred-top-bar">
-          <div class="cred-radio-group">
-            <span>Save sessions passwords:</span>
-            <label><input type="radio" name="save-pw-mode" value="always" /> Always</label>
-            <label><input type="radio" name="save-pw-mode" value="never" /> Never</label>
-            <label><input type="radio" name="save-pw-mode" value="ask" checked /> Ask</label>
-          </div>
-          <label class="checkbox-inline"><input type="checkbox" id="chk-save-passphrases" /> Save SSH keys passphrases as well</label>
-        </div>
 
-        <div class="cred-main-layout">
-          <div class="cred-left-col">
-            <div class="wiz-subtabs">
-              <button type="button" class="wiz-subtab cred-tab-btn" data-cred-kind="password">&#128273; Passwords</button>
-              <button type="button" class="wiz-subtab cred-tab-btn active" data-cred-kind="credential">&#128100; Credentials</button>
-            </div>
+      <div id="vault-mp-warn" class="vault-mp-warn hidden">
+        <span>&#9888; <strong>Master Password is not set.</strong> Saved passwords currently use portable default encryption. Set a Master Password for full AES-256-GCM protection.</span>
+        <button type="button" id="btn-vault-warn-set-mp" class="mini-btn primary">Set Master Password</button>
+      </div>
 
-            <div class="tunnel-list-wrap" style="height:210px;border-top:none">
-              <table class="moba-table">
-                <thead id="cred-thead">
-                  <tr>
-                    <th>Name</th>
-                    <th>Username</th>
-                    <th>Password</th>
-                  </tr>
-                </thead>
-                <tbody id="cred-tbody"></tbody>
-              </table>
-            </div>
-
-            <!-- Inline New/Edit Credential Form -->
-            <form id="cred-inline-form" class="cred-inline-form hidden">
-              <input type="hidden" id="cred-edit-id" />
-              <input id="cred-edit-name" type="text" placeholder="Credential name (e.g. Zabbix)" required />
-              <input id="cred-edit-user" type="text" placeholder="Username (e.g. root)" required />
-              <input id="cred-edit-pass" type="password" placeholder="Password" />
-              <button type="submit" class="moba-btn primary">Save</button>
-              <button type="button" id="btn-cred-inline-cancel" class="moba-btn">Cancel</button>
-            </form>
-
-            <div class="cred-actions-row">
-              <button type="button" id="btn-cred-show" class="moba-btn">&#128065; Show passwords</button>
-              <button type="button" id="btn-cred-del-selected" class="moba-btn">Delete selected</button>
-              <button type="button" id="btn-cred-del-all" class="moba-btn">Delete all</button>
-              <button type="button" id="btn-cred-export" class="moba-btn">Export to file</button>
-              <button type="button" id="btn-cred-new" class="moba-btn primary">+ New</button>
-              <button type="button" id="btn-cred-edit" class="moba-btn">Edit</button>
-            </div>
+      <div class="vault-3col">
+        <!-- Left Column: Groups Tree -->
+        <aside class="vault-groups-col">
+          <div class="vault-col-label">VIEWS</div>
+          <div class="vault-smart-list">
+            <button type="button" class="vault-group-item active" data-vault-scope="all">
+              <span class="vg-ico">&#128193;</span>
+              <span class="vg-name">All Entries</span>
+              <span class="vg-cnt" id="vault-cnt-all">0</span>
+            </button>
+            <button type="button" class="vault-group-item" data-vault-scope="favorites">
+              <span class="vg-ico" style="color:#facc15">&#9733;</span>
+              <span class="vg-name">Favorites</span>
+              <span class="vg-cnt" id="vault-cnt-fav">0</span>
+            </button>
+            <button type="button" class="vault-group-item" data-vault-scope="session_passwords">
+              <span class="vg-ico">&#128273;</span>
+              <span class="vg-name">Session Passwords</span>
+              <span class="vg-cnt" id="vault-cnt-sess">0</span>
+            </button>
           </div>
 
-          <div class="cred-key-art" aria-hidden="true">
-            <svg viewBox="0 0 64 64" width="54" height="54">
-              <circle cx="22" cy="22" r="14" fill="#f59e0b" stroke="#fbbf24" stroke-width="2"/>
-              <circle cx="19" cy="19" r="4" fill="#141416"/>
-              <path d="M32 28l24 24-6 6-5-5-4 4-5-5-4 4-8-8" fill="#f59e0b" stroke="#fbbf24" stroke-width="1.5"/>
-            </svg>
+          <div class="vault-col-label" style="margin-top:10px;display:flex;align-items:center;justify-content:space-between">
+            <span>GROUPS</span>
+            <button type="button" id="btn-vault-new-group" class="mini-btn" title="Create new group">+</button>
           </div>
-        </div>
+          <div id="vault-groups-tree" class="vault-groups-tree"></div>
+        </aside>
 
-        <div class="cred-bottom-storage">
-          <span>Choose where to save passwords:</span>
-          <label><input type="radio" name="cred-storage" value="profile" checked /> User profile</label>
-          <label><input type="radio" name="cred-storage" value="config" /> Configuration file</label>
-        </div>
+        <!-- Center Column: Entry List -->
+        <section class="vault-list-col">
+          <div class="vault-list-head">
+            <span id="vault-list-title" class="vault-list-title">All Entries (0)</span>
+            <button type="button" id="btn-cred-del-all" class="mini-btn hidden" title="Delete all auto-saved session passwords">Clear all</button>
+          </div>
+          <div id="vault-entry-list" class="vault-entry-list"></div>
+        </section>
 
-        <div class="icon-picker-footer" style="gap:10px">
-          <button type="button" id="btn-master-password-open" class="moba-btn">&#128274; Master Password settings</button>
+        <!-- Right Column: Details / Editor -->
+        <section class="vault-detail-col">
+          <div id="vault-detail-empty" class="vault-detail-empty">
+            <div class="vault-empty-ico">&#128274;</div>
+            <div class="vault-empty-title">Select an entry or create a new one</div>
+            <div class="vault-empty-sub">Passwords are encrypted with AES-256-GCM inside NovaX.ini</div>
+          </div>
+
+          <!-- Read-only Detail View -->
+          <div id="vault-detail-view" class="vault-detail-view hidden">
+            <div class="vault-detail-top">
+              <div class="vault-detail-title-wrap">
+                <button type="button" id="btn-vault-fav-toggle" class="vault-star-btn" title="Toggle Favorite">&#9733;</button>
+                <div>
+                  <h3 id="vault-view-title" class="vault-view-title"></h3>
+                  <span id="vault-view-group" class="vault-group-badge"></span>
+                </div>
+              </div>
+              <div class="vault-detail-top-btns">
+                <button type="button" id="btn-cred-edit" class="moba-btn">Edit</button>
+                <button type="button" id="btn-cred-del-selected" class="moba-btn">Delete</button>
+              </div>
+            </div>
+
+            <div class="vault-field-card">
+              <div class="vault-field-row">
+                <span class="vault-field-lbl">Username</span>
+                <div class="vault-field-val-row">
+                  <code id="vault-view-user" class="vault-mono"></code>
+                  <button type="button" id="btn-vault-copy-user" class="mini-btn" title="Copy username">Copy</button>
+                </div>
+              </div>
+
+              <div class="vault-field-row">
+                <span class="vault-field-lbl">Password</span>
+                <div class="vault-field-val-row">
+                  <code id="vault-view-pass" class="vault-mono vault-pass-val"></code>
+                  <button type="button" id="btn-vault-reveal-pass" class="mini-btn" title="Show/Hide password">&#128065;</button>
+                  <button type="button" id="btn-vault-copy-pass" class="mini-btn primary" title="Copy password (auto-clears in 60s)">Copy</button>
+                </div>
+                <div class="vault-term-action-row">
+                  <button type="button" id="btn-vault-type-term" class="moba-btn" title="Auto-fill username & password into active terminal (no clipboard)">&#9000; Auto-Login / Type</button>
+                  <label class="checkbox-inline" style="font-size:11px;opacity:.85"><input type="checkbox" id="chk-vault-type-enter" checked /> + Enter</label>
+                </div>
+              </div>
+
+              <div class="vault-field-row" id="vault-view-url-row">
+                <span class="vault-field-lbl">URL</span>
+                <div class="vault-field-val-row">
+                  <a id="vault-view-url" class="vault-url-link" href="#"></a>
+                  <button type="button" id="btn-vault-copy-url" class="mini-btn" title="Copy URL">Copy</button>
+                </div>
+              </div>
+
+              <div class="vault-field-row" id="vault-view-notes-row">
+                <span class="vault-field-lbl">Notes</span>
+                <pre id="vault-view-notes" class="vault-notes-box"></pre>
+              </div>
+            </div>
+
+            <div id="vault-view-meta" class="vault-view-meta"></div>
+          </div>
+
+          <!-- Add / Edit Form -->
+          <form id="vault-edit-form" class="vault-edit-form hidden">
+            <input type="hidden" id="vault-edit-id" />
+            <div class="vault-form-head">
+              <h3 id="vault-form-title">New Vault Entry</h3>
+              <label class="checkbox-inline" style="font-size:12px"><input type="checkbox" id="vault-edit-fav" /> &#9733; Favorite</label>
+            </div>
+            <div class="form-row">
+              <label for="vault-edit-name">Title</label>
+              <input id="vault-edit-name" type="text" placeholder="e.g. Core Switch SW-01, Prod Zabbix, DB Admin" required />
+            </div>
+            <div class="form-row">
+              <label for="vault-edit-group">Group / Folder</label>
+              <input id="vault-edit-group" type="text" list="vault-group-datalist" placeholder="e.g. General, Network/Core, Web" />
+              <datalist id="vault-group-datalist"></datalist>
+            </div>
+            <div class="form-row">
+              <label for="vault-edit-user">Username</label>
+              <input id="vault-edit-user" type="text" placeholder="e.g. root, admin, netops" autocomplete="off" />
+            </div>
+            <div class="form-row">
+              <label for="vault-edit-pass">Password</label>
+              <div class="inline-picker" style="gap:6px">
+                <input id="vault-edit-pass" type="password" placeholder="Password" autocomplete="new-password" style="flex:1" />
+                <button type="button" id="btn-vault-edit-eye" class="mini-btn" title="Show/Hide">&#128065;</button>
+                <button type="button" id="btn-vault-pwgen-toggle" class="mini-btn" title="Password Generator">&#127922; Gen</button>
+              </div>
+              <div id="vault-pwgen-drawer" class="vault-pwgen-drawer hidden">
+                <div class="vault-pwgen-row">
+                  <span>Length: <strong id="vault-pwgen-len-val">20</strong></span>
+                  <input id="vault-pwgen-len" type="range" min="8" max="64" value="20" style="flex:1" />
+                  <button type="button" id="btn-vault-pwgen-run" class="moba-btn primary">Generate</button>
+                </div>
+                <div class="vault-pwgen-opts">
+                  <label class="checkbox-inline"><input type="checkbox" id="pwgen-upper" checked /> A-Z</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="pwgen-lower" checked /> a-z</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="pwgen-digits" checked /> 0-9</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="pwgen-symbols" checked /> !@#$</label>
+                  <label class="checkbox-inline"><input type="checkbox" id="pwgen-noambig" /> No Il1O0</label>
+                </div>
+              </div>
+            </div>
+            <div class="form-row">
+              <label for="vault-edit-url">URL (optional)</label>
+              <input id="vault-edit-url" type="text" placeholder="https://10.0.0.1 or https://console.example.com" />
+            </div>
+            <div class="form-row">
+              <label for="vault-edit-notes">Notes (optional)</label>
+              <textarea id="vault-edit-notes" rows="4" placeholder="Enable secret, rack location, recovery info..."></textarea>
+            </div>
+            <div class="vault-form-btns">
+              <button type="submit" class="moba-btn primary">&#10004; Save Entry</button>
+              <button type="button" id="btn-vault-edit-cancel" class="moba-btn">Cancel</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <div class="modal-footer vault-footer">
+        <div class="vault-footer-left">
+          <label class="vault-save-mode-wrap" title="When logging in via SSH/Telnet with a password">
+            <span>Auto-save SSH PW:</span>
+            <select id="vault-save-pw-mode" class="cfg-ctl" style="width:auto;padding:2px 6px;font-size:11px">
+              <option value="ask">Ask</option>
+              <option value="always">Always</option>
+              <option value="never">Never</option>
+            </select>
+          </label>
+          <label class="checkbox-inline" style="font-size:11px"><input type="checkbox" id="chk-save-passphrases" /> Passphrases</label>
+          <button type="button" id="btn-cred-import" class="mini-btn">Import JSON</button>
+          <button type="button" id="btn-cred-export" class="mini-btn">Export JSON</button>
+        </div>
+        <div class="vault-footer-right">
+          <button type="button" id="btn-master-password-open" class="moba-btn">&#128274; Master Password</button>
           <button type="button" id="btn-cred-lock-now" class="moba-btn hidden">&#128274; Lock Vault</button>
-          <button type="button" id="btn-cred-ok" class="moba-btn primary">&#10004; OK</button>
+          <button type="button" id="btn-cred-ok" class="moba-btn primary">Close</button>
         </div>
       </div>
     </div>
@@ -2427,6 +2575,7 @@
   <script src="../highlight-engine.js"></script>
   <script src="../subnet-calc.js"></script>
   <script src="../multi-ping-utils.js"></script>
+  <script src="../vault-entry-utils.js"></script>
   <script src="./renderer.js"></script>
 </body>
 </html>

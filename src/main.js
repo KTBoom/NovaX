@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage, shell, net: electronNet } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage, shell, clipboard, net: electronNet } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -14,6 +14,7 @@ const {
   normalizeSessionBrowserType
 } = require('./ini-store');
 const vaultUtils = require('./vault-utils');
+const vaultEntryUtils = require('./vault-entry-utils');
 const {
   resolveSshTransport,
   closeTransport,
@@ -609,9 +610,11 @@ function getVaultContext() {
 }
 
 const {
+  STRONG_MASTER_KDF,
   deriveMasterKey,
   computeVerifierHash,
   verifyMasterPassword,
+  createUnlockThrottler,
   getPortableVaultKey,
   encryptJson,
   encryptJsonWithMode,
@@ -621,6 +624,19 @@ const {
   stripSessionSecrets,
   hasPlaintextSessionSecret
 } = vaultUtils;
+
+const masterUnlockThrottler = createUnlockThrottler({ freeAttempts: 2, baseDelayMs: 2000, maxDelayMs: 30000 });
+let lastCopiedSecretText = '';
+
+function scrubSecretClipboardNow() {
+  if (!lastCopiedSecretText) return;
+  try {
+    if (clipboard.readText() === lastCopiedSecretText) {
+      clipboard.writeText('');
+    }
+  } catch {}
+  lastCopiedSecretText = '';
+}
 
 function encryptSecretString(rawVal, existingRawVal = '') {
   return vaultUtils.encryptSecretString(rawVal, existingRawVal, getVaultContext());
@@ -745,6 +761,7 @@ function lockMasterVault() {
     try { masterKeyBuffer.fill(0); } catch {}
     masterKeyBuffer = null;
   }
+  scrubSecretClipboardNow();
   for (const entry of terminals.values()) {
     if (entry && entry.config) {
       entry.config = stripSessionSecrets(entry.config);
@@ -2617,9 +2634,26 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
   });
 
   ipcMain.handle('credentials:unlock', (_event, password) => {
+    const gate = masterUnlockThrottler.check();
+    if (!gate.allowed) {
+      return {
+        ok: false,
+        retryAfterSec: gate.retryAfterSec,
+        error: `Too many failed attempts. Please wait ${gate.retryAfterSec}s before trying again.`
+      };
+    }
     const meta = loadMasterMeta();
     const key = verifyMasterPassword(password, meta);
-    if (!key) return { ok: false, error: 'Incorrect Master Password.' };
+    if (!key) {
+      const failInfo = masterUnlockThrottler.recordFailure();
+      const extra = failInfo.retryAfterSec > 0 ? ` Try again in ${failInfo.retryAfterSec}s.` : '';
+      return {
+        ok: false,
+        retryAfterSec: failInfo.retryAfterSec,
+        error: `Incorrect Master Password.${extra}`
+      };
+    }
+    masterUnlockThrottler.reset();
     masterKeyBuffer = key;
     const creds = loadCredentials();
     const rawCreds = getPortableStore().credentials;
@@ -2652,11 +2686,13 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
     const currentPresets = loadSessionPresets();
     const currentTunnels = loadTunnels();
     const salt = crypto.randomBytes(16).toString('hex');
-    const newKey = deriveMasterKey(newPassword, salt);
+    const newKey = deriveMasterKey(newPassword, salt, STRONG_MASTER_KDF);
     masterKeyBuffer = newKey;
+    masterUnlockThrottler.reset();
     saveMasterMeta({
       enabled: true,
       salt,
+      kdf: STRONG_MASTER_KDF,
       verifierHash: computeVerifierHash(newKey)
     });
     saveCredentials(currentList);
@@ -2689,39 +2725,81 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
     return { ok: true };
   });
 
-  ipcMain.handle('credentials:list', () => loadCredentials());
+  ipcMain.handle('credentials:list', () => loadCredentials().map((c) => vaultEntryUtils.normalizeVaultEntry(c)).filter(Boolean));
 
   ipcMain.handle('credentials:save', (_event, item) => {
+    const normalized = vaultEntryUtils.normalizeVaultEntry(item);
+    if (!normalized) return loadCredentials();
     const list = loadCredentials();
-    const idx = list.findIndex((c) => c.id === item.id);
-    if (idx >= 0) list[idx] = item;
-    else list.push(item);
+    const idx = list.findIndex((c) => c.id === normalized.id);
+    if (idx >= 0) list[idx] = normalized;
+    else list.push(normalized);
     saveCredentials(list);
-    return list;
+    return list.map((c) => vaultEntryUtils.normalizeVaultEntry(c)).filter(Boolean);
   });
 
   ipcMain.handle('credentials:delete', (_event, id) => {
     const list = loadCredentials().filter((c) => c.id !== id);
     saveCredentials(list);
-    return list;
+    return list.map((c) => vaultEntryUtils.normalizeVaultEntry(c)).filter(Boolean);
   });
 
   ipcMain.handle('credentials:deleteAll', (_event, kind) => {
-    const list = kind ? loadCredentials().filter((c) => c.kind !== kind) : [];
+    const list = kind ? loadCredentials().filter((c) => (c.kind || 'credential') !== kind) : [];
     saveCredentials(list);
-    return list;
+    return list.map((c) => vaultEntryUtils.normalizeVaultEntry(c)).filter(Boolean);
+  });
+
+  ipcMain.handle('credentials:renameGroup', (_event, { oldGroup, newGroup }) => {
+    const next = vaultEntryUtils.renameGroupInEntries(loadCredentials(), oldGroup, newGroup);
+    saveCredentials(next);
+    return next.map((c) => vaultEntryUtils.normalizeVaultEntry(c)).filter(Boolean);
+  });
+
+  ipcMain.handle('credentials:deleteGroup', (_event, { group, deleteEntries = false }) => {
+    const next = vaultEntryUtils.deleteGroupInEntries(loadCredentials(), group, Boolean(deleteEntries));
+    saveCredentials(next);
+    return next.map((c) => vaultEntryUtils.normalizeVaultEntry(c)).filter(Boolean);
   });
 
   ipcMain.handle('credentials:exportFile', async () => {
-    const list = loadCredentials();
+    const list = loadCredentials().map((c) => vaultEntryUtils.normalizeVaultEntry(c)).filter(Boolean);
     const save = await dialog.showSaveDialog(mainWindow, {
-      title: 'Export Passwords & Credentials',
-      defaultPath: 'NovaX_Credentials.json',
-      filters: [{ name: 'JSON (*.json)', extensions: ['json'] }]
+      title: 'Export NovaX Password Vault',
+      defaultPath: 'NovaX_Vault.json',
+      filters: [{ name: 'NovaX Vault JSON (*.json)', extensions: ['json'] }]
     });
     if (save.canceled || !save.filePath) return { canceled: true };
     fs.writeFileSync(save.filePath, JSON.stringify(list, null, 2), 'utf8');
     return { ok: true, filePath: save.filePath, count: list.length };
+  });
+
+  ipcMain.handle('credentials:importFile', async () => {
+    const meta = loadMasterMeta();
+    if (meta?.enabled && !masterKeyBuffer) {
+      return { ok: false, locked: true, error: 'Master Password vault is locked. Please unlock first.' };
+    }
+    const pick = await dialog.showOpenDialog(mainWindow, {
+      title: 'Import NovaX Password Vault (.json)',
+      properties: ['openFile'],
+      filters: [{ name: 'NovaX Vault JSON (*.json)', extensions: ['json'] }]
+    });
+    if (pick.canceled || !pick.filePaths.length) return { canceled: true };
+
+    const raw = fs.readFileSync(pick.filePaths[0], 'utf8');
+    const imported = vaultEntryUtils.parseVaultImportJson(raw);
+    if (!imported.length) {
+      return { ok: false, error: 'No valid credential entries found in JSON file.' };
+    }
+
+    const list = loadCredentials().map((c) => vaultEntryUtils.normalizeVaultEntry(c)).filter(Boolean);
+    for (const item of imported) {
+      const idx = list.findIndex((c) => c.id === item.id);
+      if (idx >= 0) list[idx] = item;
+      else list.push(item);
+    }
+    saveCredentials(list);
+    return { ok: true, credentials: list, importedCount: imported.length };
   });
 
   ipcMain.handle('term:openLocal', (_event, payload) => openLocalTerminal(payload));
@@ -4116,6 +4194,38 @@ function openSafeExternalUrl(rawUrl) {
 
   ipcMain.handle('app:openExternal', (_event, url) => openSafeExternalUrl(url));
 
+  ipcMain.handle('app:clipboardWrite', (_event, text, opts = {}) => {
+    try {
+      const val = String(text ?? '');
+      const isSecret = Boolean(opts?.isSecret);
+      if (isSecret && process.platform === 'win32') {
+        const zeroDword = Buffer.from([0, 0, 0, 0]);
+        try { clipboard.writeBuffer('CanIncludeInClipboardHistory', zeroDword); } catch {}
+        try { clipboard.writeBuffer('CanUploadToCloudClipboard', zeroDword); } catch {}
+      }
+      clipboard.writeText(val);
+      lastCopiedSecretText = isSecret ? val : '';
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('app:clipboardClearIfMatch', (_event, expectedText) => {
+    try {
+      const target = String(expectedText ?? '');
+      const current = clipboard.readText();
+      if (current === target) {
+        clipboard.writeText('');
+        if (lastCopiedSecretText === target) lastCopiedSecretText = '';
+        return { ok: true, cleared: true };
+      }
+      return { ok: true, cleared: false };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
   ipcMain.handle('app:checkUpdate', async () => {
     const currentVersion = app.getVersion();
     const slug = resolveGithubRepoSlug();
@@ -4355,6 +4465,7 @@ function openSafeExternalUrl(rawUrl) {
   });
 
   app.on('before-quit', () => {
+    scrubSecretClipboardNow();
     iniManager.flushSync(false);
     stopAllTraceroutes();
     for (const id of [...activeTunnels.keys()]) {

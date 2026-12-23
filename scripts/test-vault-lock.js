@@ -111,5 +111,46 @@ test('stripSessionSecrets scrubs nested proxy, jumpHosts, and runtime flags', ()
   assert.strictEqual('passphrase' in clean.jumpHosts[0], false);
 });
 
+test('STRONG_MASTER_KDF (N=131072) derives/verifies cleanly while remaining backward-compatible with legacy meta', () => {
+  const strongKey = Vault.deriveMasterKey('MyStrongPass#2026', saltHex, Vault.STRONG_MASTER_KDF);
+  const strongMeta = {
+    enabled: true,
+    salt: saltHex,
+    kdf: Vault.STRONG_MASTER_KDF,
+    verifierHash: Vault.computeVerifierHash(strongKey)
+  };
+  assert.ok(Vault.verifyMasterPassword('MyStrongPass#2026', strongMeta), 'Strong KDF should verify');
+  assert.strictEqual(Vault.verifyMasterPassword('WrongPass', strongMeta), null);
+
+  // Legacy meta without kdf field still verifies using default N=16384
+  const legacyKey = Vault.deriveMasterKey('LegacyPass!1', saltHex);
+  const legacyMeta = { enabled: true, salt: saltHex, verifierHash: Vault.computeVerifierHash(legacyKey) };
+  assert.ok(Vault.verifyMasterPassword('LegacyPass!1', legacyMeta), 'Legacy KDF should still verify');
+  assert.notStrictEqual(strongKey.toString('hex'), Vault.deriveMasterKey('MyStrongPass#2026', saltHex).toString('hex'));
+});
+
+test('createUnlockThrottler allows first 2 failures then enforces exponential cooldown and resets on success', () => {
+  let fakeNow = 10000;
+  const throttler = Vault.createUnlockThrottler({ freeAttempts: 2, baseDelayMs: 2000, maxDelayMs: 30000, nowFn: () => fakeNow });
+
+  assert.strictEqual(throttler.check().allowed, true);
+  assert.strictEqual(throttler.recordFailure().delayMs, 0); // 1st failure
+  assert.strictEqual(throttler.recordFailure().delayMs, 0); // 2nd failure
+  assert.strictEqual(throttler.check().allowed, true);
+
+  const third = throttler.recordFailure(); // 3rd failure -> 2s cooldown
+  assert.strictEqual(third.delayMs, 2000);
+  assert.strictEqual(throttler.check().allowed, false);
+  assert.strictEqual(throttler.check().retryAfterSec, 2);
+
+  fakeNow += 2000;
+  assert.strictEqual(throttler.check().allowed, true);
+  assert.strictEqual(throttler.recordFailure().delayMs, 4000); // 4th failure -> 4s cooldown
+
+  throttler.reset();
+  assert.strictEqual(throttler.check().allowed, true);
+  assert.strictEqual(throttler.getState().failedCount, 0);
+});
+
 console.log(`\nResults: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

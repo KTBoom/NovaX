@@ -2,8 +2,23 @@ const crypto = require('crypto');
 
 let portableVaultKeyCache = null;
 
-function deriveMasterKey(password, saltHex) {
-  return crypto.scryptSync(String(password), Buffer.from(saltHex, 'hex'), 32);
+const STRONG_MASTER_KDF = Object.freeze({
+  alg: 'scrypt',
+  N: 131072,
+  r: 8,
+  p: 1
+});
+
+function deriveMasterKey(password, saltHex, kdf = null) {
+  const saltBuf = Buffer.from(saltHex, 'hex');
+  if (kdf && kdf.alg === 'scrypt' && Number(kdf.N) > 0) {
+    const N = Number(kdf.N);
+    const r = Number(kdf.r) || 8;
+    const p = Number(kdf.p) || 1;
+    const maxmem = Math.max(64 * 1024 * 1024, 256 * N * r);
+    return crypto.scryptSync(String(password), saltBuf, 32, { N, r, p, maxmem });
+  }
+  return crypto.scryptSync(String(password), saltBuf, 32);
 }
 
 function computeVerifierHash(keyBuf) {
@@ -12,12 +27,50 @@ function computeVerifierHash(keyBuf) {
 
 function verifyMasterPassword(password, meta) {
   if (!meta?.enabled || !meta.salt || !meta.verifierHash) return null;
-  const candidate = deriveMasterKey(password, meta.salt);
+  const candidate = deriveMasterKey(password, meta.salt, meta.kdf || null);
   const candidateHash = computeVerifierHash(candidate);
   const a = Buffer.from(candidateHash, 'hex');
   const b = Buffer.from(meta.verifierHash, 'hex');
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   return candidate;
+}
+
+function createUnlockThrottler({ freeAttempts = 2, baseDelayMs = 2000, maxDelayMs = 30000, nowFn = () => Date.now() } = {}) {
+  let failedCount = 0;
+  let blockedUntil = 0;
+
+  return {
+    check() {
+      const now = nowFn();
+      if (blockedUntil > now) {
+        const retryAfterMs = blockedUntil - now;
+        return {
+          allowed: false,
+          retryAfterMs,
+          retryAfterSec: Math.max(1, Math.ceil(retryAfterMs / 1000)),
+          failedCount
+        };
+      }
+      return { allowed: true, retryAfterMs: 0, retryAfterSec: 0, failedCount };
+    },
+    recordFailure() {
+      failedCount += 1;
+      if (failedCount > freeAttempts) {
+        const exp = failedCount - freeAttempts - 1;
+        const delayMs = Math.min(maxDelayMs, baseDelayMs * (2 ** exp));
+        blockedUntil = nowFn() + delayMs;
+        return { failedCount, delayMs, retryAfterSec: Math.max(1, Math.ceil(delayMs / 1000)) };
+      }
+      return { failedCount, delayMs: 0, retryAfterSec: 0 };
+    },
+    reset() {
+      failedCount = 0;
+      blockedUntil = 0;
+    },
+    getState() {
+      return { failedCount, blockedUntil };
+    }
+  };
 }
 
 function getPortableVaultKey() {
@@ -316,9 +369,11 @@ function hasPlaintextSessionSecret(obj) {
 }
 
 module.exports = {
+  STRONG_MASTER_KDF,
   deriveMasterKey,
   computeVerifierHash,
   verifyMasterPassword,
+  createUnlockThrottler,
   getPortableVaultKey,
   encryptJson,
   encryptJsonWithMode,

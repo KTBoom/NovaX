@@ -46,7 +46,10 @@ contextBridge.exposeInMainWorld('mobaApi', {
     save: (item) => ipcRenderer.invoke('credentials:save', item),
     delete: (id) => ipcRenderer.invoke('credentials:delete', id),
     deleteAll: (kind) => ipcRenderer.invoke('credentials:deleteAll', kind),
-    exportFile: () => ipcRenderer.invoke('credentials:exportFile')
+    renameGroup: (oldGroup, newGroup) => ipcRenderer.invoke('credentials:renameGroup', { oldGroup, newGroup }),
+    deleteGroup: (group, deleteEntries = false) => ipcRenderer.invoke('credentials:deleteGroup', { group, deleteEntries }),
+    exportFile: () => ipcRenderer.invoke('credentials:exportFile'),
+    importFile: () => ipcRenderer.invoke('credentials:importFile')
   },
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
@@ -179,6 +182,8 @@ contextBridge.exposeInMainWorld('mobaApi', {
   app: {
     exit: () => ipcRenderer.send('app:exit'),
     checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
-    openExternal: (url) => ipcRenderer.invoke('app:openExternal', url)
+    openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
+    clipboardWrite: (text, opts) => ipcRenderer.invoke('app:clipboardWrite', text, opts),
+    clipboardClearIfMatch: (expectedText) => ipcRenderer.invoke('app:clipboardClearIfMatch', expectedText)
   }
 });
