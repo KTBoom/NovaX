@@ -20,6 +20,7 @@ node scripts/test-ssh-transport.js
 node scripts/test-vault-entry-utils.js
 node scripts/test-main-security.js
 node scripts/test-stability-utils.js
+npm run lint
 npm run test:smoke
 ```
 

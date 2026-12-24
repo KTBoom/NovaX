@@ -5373,13 +5373,14 @@ function toggleSidebar(forceCollapsed) {
   fitAllVisible();
 }
 
+function openQuickLocal() {
+  const sh = state.settings?.defaultShell === 'cmd.exe' ? 'cmd.exe' : 'powershell.exe';
+  const tabLabel = sh === 'cmd.exe' ? 'Command Prompt' : 'Windows PowerShell';
+  return createTerminalTab({ type: 'local', name: tabLabel, shell: sh });
+}
+
 function setupEvents() {
   const openNewSsh = () => openSessionModal(null, 'ssh');
-  const openQuickLocal = () => {
-    const sh = state.settings?.defaultShell === 'cmd.exe' ? 'cmd.exe' : 'powershell.exe';
-    const tabLabel = sh === 'cmd.exe' ? 'Command Prompt' : 'Windows PowerShell';
-    return createTerminalTab({ type: 'local', name: tabLabel, shell: sh });
-  };
 
   window.addEventListener('click', (e) => {
     if (!els.contextMenu.contains(e.target)) hideContextMenu();
@@ -7929,7 +7930,7 @@ function buildCommandPaletteItems() {
     { icon: '&#128269;', title: 'Terminal: Zoom In (Ctrl++)', sub: 'Increase font size of active terminal tab', keywords: 'zoom in font size bigger larger terminal', run: () => adjustTabFontSize(getTab(state.activeTabId), 1) },
     { icon: '&#128269;', title: 'Terminal: Zoom Out (Ctrl+-)', sub: 'Decrease font size of active terminal tab', keywords: 'zoom out font size smaller terminal', run: () => adjustTabFontSize(getTab(state.activeTabId), -1) },
     { icon: '&#8634;', title: 'Terminal: Reset Zoom (Ctrl+0)', sub: 'Reset active terminal tab font size to default', keywords: 'zoom reset default font size terminal', run: () => resetTabFontSize(getTab(state.activeTabId)) },
-    { icon: '&#127912;', title: 'Customize Terminal Colors', sub: 'Open Visual Theme Gallery and live SSH preview', keywords: 'colors theme dracula tokyo nord catppuccin', run: () => openTerminalColorsModal('global') },
+    { icon: '&#127912;', title: 'Customize Terminal Colors', sub: 'Open Visual Theme Gallery and live SSH preview', keywords: 'colors theme dracula tokyo nord catppuccin', run: () => openTermColorsModal('global') },
     {
       icon: '&#10024;',
       title: state.settings?.highlightEnabled !== false ? 'Disable Keyword Highlighting (Global)' : 'Enable Keyword Highlighting (Global)',

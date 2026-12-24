@@ -132,7 +132,6 @@
       return r % max;
     }
     try {
-      // eslint-disable-next-line global-require
       const nodeCrypto = require('crypto');
       return nodeCrypto.randomInt(0, max);
     } catch {

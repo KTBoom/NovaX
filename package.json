@@ -13,6 +13,7 @@
     "shortcut:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/manage-shortcut.ps1 -Action install",
     "shortcut:remove": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/manage-shortcut.ps1 -Action remove",
     "build:portable": "node --use-system-ca ./node_modules/electron-builder/cli.js --win portable --x64",
+    "lint": "eslint src scripts",
     "test:smoke": "node scripts/smoke-check.js"
   },
   "build": {
@@ -63,6 +64,8 @@
   },
   "devDependencies": {
     "electron": "^35.0.0",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1"
   }
 }
