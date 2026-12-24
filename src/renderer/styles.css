@@ -4175,7 +4175,7 @@ html, body {
 
 /* Terminal Colors Selection Modal (TFormColorsSelector) */
 #input-modal {
-  z-index: 120;
+  z-index: 4900;
 }
 
 #term-colors-modal {

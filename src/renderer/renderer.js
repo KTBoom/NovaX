@@ -692,6 +692,10 @@ function showToast(message, type = 'info', durationMs = 4500) {
 
 function askInputModal({ title = 'Input', label = 'Value', defaultValue = '', placeholder = '' }) {
   return new Promise((resolve) => {
+    const prevFocused = document.activeElement;
+    const closeBtn = document.getElementById('btn-input-close');
+    const cancelBtn = document.getElementById('btn-input-cancel');
+
     els.inputModalTitle.textContent = title;
     els.inputModalLabel.textContent = label;
     els.inputModalField.value = defaultValue;
@@ -700,26 +704,50 @@ function askInputModal({ title = 'Input', label = 'Value', defaultValue = '', pl
     els.inputModalField.focus();
     els.inputModalField.select();
 
-    const cleanup = () => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
       els.inputModal.classList.add('hidden');
       els.inputModalForm.removeEventListener('submit', onSubmit);
-      document.getElementById('btn-input-close').removeEventListener('click', onCancel);
-      document.getElementById('btn-input-cancel').removeEventListener('click', onCancel);
+      closeBtn?.removeEventListener('click', onCancel);
+      cancelBtn?.removeEventListener('click', onCancel);
+      els.inputModal.removeEventListener('click', onBackdrop);
+      window.removeEventListener('keydown', onKeyDown, true);
+
+      if (prevFocused && typeof prevFocused.focus === 'function' && document.contains(prevFocused)) {
+        try { prevFocused.focus(); } catch {}
+      } else {
+        const hasOpenModal = Boolean(document.querySelector('.modal-backdrop:not(.hidden)'));
+        if (!hasOpenModal) {
+          getTab(state.activeTabId)?.term?.focus();
+        }
+      }
+      resolve(result);
     };
+
     const onSubmit = (e) => {
       e.preventDefault();
       const val = els.inputModalField.value.trim();
-      cleanup();
-      resolve(val || null);
+      finish(val || null);
     };
-    const onCancel = () => {
-      cleanup();
-      resolve(null);
+    const onCancel = () => finish(null);
+    const onBackdrop = (e) => {
+      if (e.target === els.inputModal) finish(null);
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        finish(null);
+      }
     };
 
     els.inputModalForm.addEventListener('submit', onSubmit);
-    document.getElementById('btn-input-close').addEventListener('click', onCancel);
-    document.getElementById('btn-input-cancel').addEventListener('click', onCancel);
+    closeBtn?.addEventListener('click', onCancel);
+    cancelBtn?.addEventListener('click', onCancel);
+    els.inputModal.addEventListener('click', onBackdrop);
+    window.addEventListener('keydown', onKeyDown, true);
   });
 }
 

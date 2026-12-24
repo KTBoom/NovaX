@@ -3,7 +3,6 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const net = require('net');
-const https = require('https');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { Client: SshClient } = require('ssh2');
@@ -469,14 +468,11 @@ const {
   STRONG_MASTER_KDF,
   deriveMasterKey,
   computeVerifierHash,
-  verifyMasterPassword,
   verifyMasterPasswordThrottled,
   createUnlockThrottler,
   getPortableVaultKey,
-  encryptJson,
   encryptJsonWithMode,
   decryptJson,
-  isEncryptedToken,
   computeCredentialLockTags,
   stripSessionSecrets,
   sanitizeSessionsForExport,
@@ -495,14 +491,6 @@ function scrubSecretClipboardNow() {
     }
   } catch {}
   lastCopiedSecretText = '';
-}
-
-function encryptSecretString(rawVal, existingRawVal = '') {
-  return vaultUtils.encryptSecretString(rawVal, existingRawVal, getVaultContext());
-}
-
-function decryptSecretString(val) {
-  return vaultUtils.decryptSecretString(val, getVaultContext());
 }
 
 function protectSessionSecrets(session, existingRaw = null) {
