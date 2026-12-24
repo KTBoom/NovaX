@@ -118,8 +118,8 @@ contextBridge.exposeInMainWorld('mobaApi', {
     readFile: (tabId, remotePath) => ipcRenderer.invoke('sftp:readFile', { tabId, remotePath }),
     writeFile: (tabId, remotePath, content) =>
       ipcRenderer.invoke('sftp:writeFile', { tabId, remotePath, content }),
-    editExternal: (tabId, remotePath, isNewFile, editorPath) =>
-      ipcRenderer.invoke('sftp:editExternal', { tabId, remotePath, isNewFile, editorPath })
+    editExternal: (tabId, remotePath, isNewFile) =>
+      ipcRenderer.invoke('sftp:editExternal', { tabId, remotePath, isNewFile })
   },
   monitor: {
     poll: (tabId) => ipcRenderer.invoke('monitor:poll', { tabId })

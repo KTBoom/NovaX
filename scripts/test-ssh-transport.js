@@ -307,6 +307,29 @@ function createFakeSshClient({ failOnConnect = false, failForward = false, log =
     );
   });
 
+  await runTest('connectOverHttpProxy rejects CRLF/whitespace targetHost and invalid targetPort before connecting', async () => {
+    await assert.rejects(
+      () => Transport.connectOverHttpProxy({ host: '127.0.0.1', port: 1 }, 'target.internal\r\nX-Injected: 1', 22),
+      /Invalid HTTP proxy target host/
+    );
+    await assert.rejects(
+      () => Transport.connectOverHttpProxy({ host: '127.0.0.1', port: 1 }, 'bad host', 22),
+      /Invalid HTTP proxy target host/
+    );
+    await assert.rejects(
+      () => Transport.connectOverHttpProxy({ host: '127.0.0.1', port: 1 }, 'target.internal', 0),
+      /Invalid HTTP proxy target port/
+    );
+    await assert.rejects(
+      () => Transport.connectOverHttpProxy({ host: '127.0.0.1', port: 1 }, 'target.internal', 70000),
+      /Invalid HTTP proxy target port/
+    );
+    await assert.rejects(
+      () => Transport.connectOverHttpProxy({ host: '127.0.0.1', port: 1 }, 'target.internal', Number.NaN),
+      /Invalid HTTP proxy target port/
+    );
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 })();

@@ -303,6 +303,59 @@ function extractIpcHandlerBlock(src, channel) {
     assert.strictEqual(/shell:\s*(!targetExe|true)/.test(smokeSrc), false, 'smoke-check.js must not pass shell: true with args');
   });
 
+  await runTest('sanitizeDownloadFolderName and resolveSafeChildPath block SFTP Zip-Slip traversal', () => {
+    const { sanitizeDownloadFolderName, resolveSafeChildPath } = require('../src/stability-utils');
+    assert.strictEqual(sanitizeDownloadFolderName('../../Startup'), 'Startup');
+    assert.strictEqual(sanitizeDownloadFolderName('..'), 'folder');
+    assert.strictEqual(sanitizeDownloadFolderName('foo:bar*baz'), 'foo_bar_baz');
+
+    const root = path.resolve(path.join('C:', 'novax-dl-root'));
+    const sub = resolveSafeChildPath(root, root, 'logs');
+    assert.strictEqual(sub, path.join(root, 'logs'));
+    const nested = resolveSafeChildPath(root, sub, 'app.log');
+    assert.strictEqual(nested, path.join(root, 'logs', 'app.log'));
+
+    const badNames = [
+      '',
+      '.',
+      '..',
+      '../evil.bat',
+      '..\\..\\Startup\\pwn.exe',
+      '/etc/passwd',
+      'sub/file.txt',
+      'sub\\file.txt',
+      'C:evil.txt',
+      'foo\0bar.txt'
+    ];
+    for (const bad of badNames) {
+      assert.throws(() => resolveSafeChildPath(root, sub, bad), /Unsafe remote path segment rejected/);
+    }
+  });
+
+  await runTest('src/main/sftp.js enforces resolveSafeChildPath and reads defaultTextEditor from getSettings()', () => {
+    const sftpSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'sftp.js'), 'utf8');
+    assert.ok(sftpSrc.includes('resolveSafeChildPath(destRoot, curLocal, item.filename)'), 'sftp:downloadFolder must validate remote entries with resolveSafeChildPath');
+    const editIdx = sftpSrc.indexOf("ipcMain.handle('sftp:editExternal'");
+    assert.ok(editIdx > 0, 'Expected sftp:editExternal handler');
+    const editBlock = sftpSrc.slice(editIdx, editIdx + 450);
+    assert.ok(editBlock.includes('getSettings()?.defaultTextEditor'), 'sftp:editExternal must read editor path from main getSettings()');
+    assert.strictEqual(editBlock.includes('editorPath'), false, 'sftp:editExternal must not trust untrusted IPC editorPath');
+  });
+
+  await runTest('main.js denies default session permissions and webview attachment', () => {
+    assert.ok(mainSrc.includes('setPermissionCheckHandler'), 'main.js must register setPermissionCheckHandler');
+    assert.ok(mainSrc.includes('setPermissionRequestHandler'), 'main.js must register setPermissionRequestHandler');
+    assert.ok(mainSrc.includes("on('will-attach-webview'"), 'main.js must block will-attach-webview');
+  });
+
+  await runTest('renderer.js escapes host key banner, SFTP perms, and validates custom icon data URLs', () => {
+    const rendSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'renderer.js'), 'utf8');
+    assert.ok(rendSrc.includes('function isSafeImageDataUrl('), 'renderer.js must define isSafeImageDataUrl');
+    assert.strictEqual(rendSrc.includes('<b>${req.host}:${req.port}</b>'), false, 'Host key banner must escape req.host and req.port');
+    assert.ok(rendSrc.includes('escapeHtmlSafe(item.perms ||'), 'Full SFTP pane must escape item.perms');
+    assert.strictEqual(rendSrc.includes('src="${iconVal}"'), false, 'Custom icon src must be validated and escaped');
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 })();

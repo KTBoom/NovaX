@@ -265,13 +265,17 @@ const BUILTIN_ICONS = [
   { id: 'supplier', label: 'Supplier / Partner', html: '<svg viewBox="0 0 24 24" width="15" height="15"><rect x="3" y="7" width="8" height="13" rx="1.5" fill="#8b5cf6"/><rect x="13" y="4" width="8" height="16" rx="1.5" fill="#6366f1"/><path d="M5.5 11h3M5.5 14h3M15.5 8h3M15.5 11h3M15.5 14h3" stroke="#ede9fe" stroke-width="1.3" stroke-linecap="round"/></svg>' }
 ];
 
+function isSafeImageDataUrl(val) {
+  return typeof val === 'string' && /^data:image\/(?:png|jpeg|jpg|gif|webp|x-icon|vnd\.microsoft\.icon|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(val.trim());
+}
+
 function renderSessionIconHtml(sessionOrIcon, fallbackType = 'ssh') {
   const iconVal = typeof sessionOrIcon === 'string'
     ? sessionOrIcon
     : (sessionOrIcon?.icon || '');
 
-  if (iconVal && iconVal.startsWith('data:image/')) {
-    return `<span class="session-icon-slot"><img class="session-custom-img" src="${iconVal}" alt="" /></span>`;
+  if (isSafeImageDataUrl(iconVal)) {
+    return `<span class="session-icon-slot"><img class="session-custom-img" src="${escapeHtmlSafe(iconVal.trim())}" alt="" /></span>`;
   }
   const found = BUILTIN_ICONS.find((i) => i.id === iconVal);
   if (found) {
@@ -298,8 +302,8 @@ function renderFolderIconHtml(folderNameOrIcon, isLookupName = true, isCollapsed
     return `<span class="folder-composite-slot" title="Linux Folder">${buildFolderSvgHtml('folder-blue', isOpen)}<span class="folder-badge-overlay">${tuxBadge}</span></span>`;
   }
 
-  if (iconVal.startsWith('data:image/')) {
-    return `<span class="folder-composite-slot">${buildFolderSvgHtml('folder-blue', isOpen)}<span class="folder-badge-overlay"><img src="${iconVal}" alt="" /></span></span>`;
+  if (isSafeImageDataUrl(iconVal)) {
+    return `<span class="folder-composite-slot">${buildFolderSvgHtml('folder-blue', isOpen)}<span class="folder-badge-overlay"><img src="${escapeHtmlSafe(iconVal.trim())}" alt="" /></span></span>`;
   }
 
   const found = BUILTIN_ICONS.find((i) => i.id === iconVal);
@@ -2805,7 +2809,9 @@ function renderIconPickerGrid(currentIcon) {
     btn.title = `${custom.name} (Right-click to remove)`;
     btn.innerHTML = iconPickerFolderMode
       ? renderFolderIconHtml(custom.dataUrl, false, false)
-      : `<img src="${custom.dataUrl}" alt="" />`;
+      : (isSafeImageDataUrl(custom.dataUrl)
+        ? `<img src="${escapeHtmlSafe(custom.dataUrl.trim())}" alt="" />`
+        : renderSessionIconHtml('', 'ssh'));
     btn.addEventListener('click', () => {
       closeIconPickerModal();
       if (iconPickerCallback) iconPickerCallback(custom.dataUrl);
@@ -3735,9 +3741,11 @@ function processNextHostKeyPrompt() {
       : 'Verify Unknown SSH Host Key';
   }
   if (bannerEl) {
+    const safeHost = escapeHtmlSafe(req.host);
+    const safePort = escapeHtmlSafe(req.port);
     bannerEl.innerHTML = isChanged
-      ? `<b>REMOTE HOST IDENTIFICATION HAS CHANGED!</b><br>The host key for <b>${req.host}:${req.port}</b> does not match the saved key. This could indicate a Man-in-the-Middle attack, or the server was rebuilt/reinstalled.`
-      : `The authenticity of host <b>${req.host}:${req.port}</b> cannot be established yet.<br>Verify the fingerprint below before trusting this server.`;
+      ? `<b>REMOTE HOST IDENTIFICATION HAS CHANGED!</b><br>The host key for <b>${safeHost}:${safePort}</b> does not match the saved key. This could indicate a Man-in-the-Middle attack, or the server was rebuilt/reinstalled.`
+      : `The authenticity of host <b>${safeHost}:${safePort}</b> cannot be established yet.<br>Verify the fingerprint below before trusting this server.`;
   }
   if (hostEl) hostEl.textContent = `${req.host}:${req.port}`;
   if (typeEl) typeEl.textContent = req.keyType || 'unknown';
@@ -4809,7 +4817,7 @@ function mountFullSftpPane(tab) {
       row.innerHTML = `
         <span class="sf-col-name ${item.isDir ? 'dir' : ''}"></span>
         <span class="sf-col-size">${item.isDir ? 'DIR' : formatSize(item.size)}</span>
-        <span class="sf-col-perms">${item.perms || '—'}</span>
+        <span class="sf-col-perms">${escapeHtmlSafe(item.perms || '—')}</span>
         <span class="sf-col-mtime">${formatMtime(item.mtime)}</span>
         <span class="sf-col-actions">
           ${!item.isDir ? '<button type="button" class="icon-action sf-btn-edit" title="Edit file">Edit</button>' : ''}
@@ -5215,7 +5223,7 @@ async function openFileInEditor(remotePath, isNewFile = false) {
   if (useExternal) {
     try {
       els.sftpStatus.textContent = 'Opening in external text editor...';
-      const res = await window.mobaApi.sftp.editExternal(active.id, remotePath, isNewFile, customEditor);
+      const res = await window.mobaApi.sftp.editExternal(active.id, remotePath, isNewFile);
       if (res?.ok) {
         els.sftpStatus.textContent = res.mode === 'remote-sync'
           ? 'Opened in external editor (saving auto-uploads back to server)'

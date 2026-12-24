@@ -3,13 +3,21 @@ const net = require('net');
 function connectOverHttpProxy(proxy, targetHost, targetPort, opts = {}) {
   const timeoutMs = Math.max(50, Number(opts.timeoutMs) || 15000);
   const maxHeaderBytes = 16384;
+  const host = String(targetHost || '').trim();
+  const port = Number(targetPort);
+  if (!host || /[\r\n\s\x00-\x1f]/.test(host)) {
+    return Promise.reject(new Error('Invalid HTTP proxy target host'));
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return Promise.reject(new Error('Invalid HTTP proxy target port'));
+  }
 
   return new Promise((resolve, reject) => {
     let settled = false;
     let buf = Buffer.alloc(0);
 
     const sock = net.connect(Number(proxy.port) || 8080, proxy.host, () => {
-      let req = `CONNECT ${targetHost}:${targetPort} HTTP/1.1\r\nHost: ${targetHost}:${targetPort}\r\n`;
+      let req = `CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n`;
       if (proxy.login) {
         const token = Buffer.from(`${proxy.login}:${proxy.password || ''}`).toString('base64');
         req += `Proxy-Authorization: Basic ${token}\r\n`;

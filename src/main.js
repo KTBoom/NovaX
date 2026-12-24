@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage, shell, clipboard, net: electronNet } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage, shell, clipboard, session, net: electronNet } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -1473,6 +1473,9 @@ function createWindow() {
       openSafeExternalUrl(url);
     }
   });
+  mainWindow.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
@@ -1529,6 +1532,11 @@ function createWindow() {
 }
 
 if (hasSingleInstanceLock) app.whenReady().then(() => {
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission) => permission === 'clipboard-sanitized-write');
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(permission === 'clipboard-sanitized-write');
+  });
+
   ipcMain.on('app:exit', () => {
     app.quit();
   });

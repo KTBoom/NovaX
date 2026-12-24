@@ -338,6 +338,27 @@ function createHostKeyPromptRegistry({ timeoutMs = 65000 } = {}) {
   };
 }
 
+function sanitizeDownloadFolderName(name, fallback = 'folder') {
+  const seg = String(name || '').split(/[\\/]/).filter(Boolean).pop() || '';
+  const cleaned = seg.replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_').trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..') return fallback;
+  return cleaned;
+}
+
+function resolveSafeChildPath(rootDir, parentDir, entryName) {
+  const raw = String(entryName ?? '');
+  if (!raw || raw === '.' || raw === '..' || /[\\/\0:]/.test(raw)) {
+    throw new Error(`Unsafe remote path segment rejected: ${raw}`);
+  }
+  const resolvedRoot = path.resolve(rootDir);
+  const resolvedChild = path.resolve(parentDir, raw);
+  const rel = path.relative(resolvedRoot, resolvedChild);
+  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new Error(`Unsafe remote path segment rejected: ${raw}`);
+  }
+  return resolvedChild;
+}
+
 module.exports = {
   MAX_EDITOR_FILE_BYTES,
   createTabLogWriter,
@@ -347,5 +368,7 @@ module.exports = {
   readSftpFileWithLimit,
   deleteSftpPathRecursive,
   createTelnetParser,
-  createHostKeyPromptRegistry
+  createHostKeyPromptRegistry,
+  sanitizeDownloadFolderName,
+  resolveSafeChildPath
 };

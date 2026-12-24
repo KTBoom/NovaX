@@ -7,7 +7,9 @@ const {
   buildExternalEditTempPath,
   readLocalFileWithLimit,
   readSftpFileWithLimit,
-  deleteSftpPathRecursive
+  deleteSftpPathRecursive,
+  sanitizeDownloadFolderName,
+  resolveSafeChildPath
 } = require('../stability-utils');
 
 function registerSftpHandlers(ipcMain, { dialog, getMainWindow, terminals, getSettings, sendToRenderer }) {
@@ -289,8 +291,8 @@ function registerSftpHandlers(ipcMain, { dialog, getMainWindow, terminals, getSe
     });
     if (pick.canceled || !pick.filePaths.length) return { canceled: true };
 
-    const safeName = folderName || path.posix.basename(remotePath) || 'folder';
-    const destRoot = path.join(pick.filePaths[0], safeName);
+    const safeName = sanitizeDownloadFolderName(folderName || path.posix.basename(String(remotePath || '')), 'folder');
+    const destRoot = resolveSafeChildPath(pick.filePaths[0], pick.filePaths[0], safeName);
     fs.mkdirSync(destRoot, { recursive: true });
 
     if (isLocalTab(tabId)) {
@@ -311,7 +313,7 @@ function registerSftpHandlers(ipcMain, { dialog, getMainWindow, terminals, getSe
       for (const item of entries) {
         if (!item.filename || item.filename === '.' || item.filename === '..') continue;
         const nextRemote = curRemote === '/' ? `/${item.filename}` : `${curRemote}/${item.filename}`;
-        const nextLocal = path.join(curLocal, item.filename);
+        const nextLocal = resolveSafeChildPath(destRoot, curLocal, item.filename);
         const isDir = Boolean(item.longname && item.longname.startsWith('d'));
         const isLink = Boolean(item.longname && item.longname.startsWith('l'));
         if (isDir) {
@@ -401,9 +403,12 @@ function registerSftpHandlers(ipcMain, { dialog, getMainWindow, terminals, getSe
     return { ok: true };
   });
 
-  ipcMain.handle('sftp:editExternal', async (_event, { tabId, remotePath, isNewFile, editorPath }) => {
-    const exe = String(editorPath || '').trim().replace(/^"(.*)"$/, '$1');
-    if (!exe) throw new Error('No external editor configured.');
+  ipcMain.handle('sftp:editExternal', async (_event, { tabId, remotePath, isNewFile }) => {
+    const configuredEditor = String(getSettings()?.defaultTextEditor || '').trim();
+    if (!configuredEditor || configuredEditor === '<NovaX Text Editor>' || configuredEditor === '<MobaTextEditor>') {
+      throw new Error('No external editor configured in Settings.');
+    }
+    const exe = configuredEditor.replace(/^"(.*)"$/, '$1');
 
     if (isLocalTab(tabId)) {
       if (isNewFile && !fs.existsSync(remotePath)) {
