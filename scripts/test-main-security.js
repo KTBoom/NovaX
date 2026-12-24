@@ -24,9 +24,9 @@ async function runTest(name, fn) {
 function extractIpcHandlerBlock(src, channel) {
   const marker = `ipcMain.handle('${channel}'`;
   const start = src.indexOf(marker);
-  assert.ok(start >= 0, `Could not find ${marker} in src/main.js`);
+  assert.ok(start >= 0, `Could not find ${marker} in source`);
   const nextHandle = src.indexOf('\n  ipcMain.', start + marker.length);
-  return nextHandle > start ? src.slice(start, nextHandle) : src.slice(start, start + 3000);
+  return nextHandle > start ? src.slice(start, nextHandle) : src.slice(start);
 }
 
 (async () => {
@@ -60,19 +60,102 @@ function extractIpcHandlerBlock(src, channel) {
     );
   });
 
-  await runTest('main.js sshKeys:deploy uses resolveSshTransport and does not reference undefined proxy/jump helpers', () => {
-    for (const sym of ['forwardThroughSshJump', 'connectOverHttpProxy', 'connectOverSocks5Proxy']) {
-      assert.strictEqual(
-        new RegExp(`\\b${sym}\\b`).test(mainSrc),
-        false,
-        `src/main.js must not reference unimported symbol ${sym}`
-      );
+  await runTest('sshKeys:deploy uses resolveSshTransport and main modules do not reference undefined proxy/jump helpers', () => {
+    const sshKeysSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ssh-keys.js'), 'utf8');
+    const tunnelsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'tunnels.js'), 'utf8');
+    for (const [label, src] of [['src/main.js', mainSrc], ['src/main/ssh-keys.js', sshKeysSrc], ['src/main/tunnels.js', tunnelsSrc]]) {
+      for (const sym of ['forwardThroughSshJump', 'connectOverHttpProxy', 'connectOverSocks5Proxy']) {
+        assert.strictEqual(
+          new RegExp(`\\b${sym}\\b`).test(src),
+          false,
+          `${label} must not reference unimported symbol ${sym}`
+        );
+      }
     }
-    const deployBlock = extractIpcHandlerBlock(mainSrc, 'sshKeys:deploy');
+    const deployBlock = extractIpcHandlerBlock(sshKeysSrc, 'sshKeys:deploy');
     assert.ok(
       deployBlock.includes('resolveSshTransport('),
       'sshKeys:deploy must use resolveSshTransport()'
     );
+  });
+
+  await runTest('every IPC channel invoked by preload.js has a matching handler across main.js and src/main/*.js', () => {
+    const preloadSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload.js'), 'utf8');
+    const mainDir = path.join(__dirname, '..', 'src', 'main');
+    const allMainSources = [
+      mainSrc,
+      ...fs.readdirSync(mainDir).filter((f) => f.endsWith('.js')).map((f) => fs.readFileSync(path.join(mainDir, f), 'utf8'))
+    ].join('\n');
+
+    const registered = new Set(
+      [...allMainSources.matchAll(/ipcMain\.(?:handle|on)\(['"]([^'"]+)['"]/g)].map((m) => m[1])
+    );
+    const invoked = [...new Set(
+      [...preloadSrc.matchAll(/ipcRenderer\.(?:invoke|send)\(['"]([^'"]+)['"]/g)].map((m) => m[1])
+    )];
+    const missing = invoked.filter((ch) => !registered.has(ch));
+    assert.deepStrictEqual(missing, [], `Missing ipcMain handlers for preload channels: ${missing.join(', ')}`);
+  });
+
+  await runTest('main/importers.js parses JSON/INI/Xresources color themes and SecureCRT XML sessions', () => {
+    const { parseColorThemeContent, parseSecureCrtXmlSessions } = require('../src/main/importers');
+
+    const jsonTheme = parseColorThemeContent(JSON.stringify({
+      name: 'NovaDark',
+      background: '#111213',
+      foreground: '#eef0f2',
+      red: '#ff5555',
+      green: '#50fa7b'
+    }));
+    assert.ok(jsonTheme);
+    assert.strictEqual(jsonTheme.embeddedName, 'NovaDark');
+    assert.strictEqual(jsonTheme.colors.BackgroundColour, '#111213');
+    assert.strictEqual(jsonTheme.colors.Red, '#ff5555');
+
+    const xresTheme = parseColorThemeContent([
+      '*.foreground: #d8dee9',
+      '*.background: #2e3440',
+      '*.color1: #bf616a',
+      '*.color2: #a3be8c'
+    ].join('\n'));
+    assert.ok(xresTheme);
+    assert.strictEqual(xresTheme.colors.ForegroundColour, '#d8dee9');
+    assert.strictEqual(xresTheme.colors.Red, '#bf616a');
+
+    assert.strictEqual(parseColorThemeContent('not a theme'), null);
+
+    const xml = `
+      <VanDyke version="3.0">
+        <key name="Sessions">
+          <key name="Prod">
+            <key name="Core">
+              <key name="Router01">
+                <string name="Hostname">10.0.0.1</string>
+                <string name="Protocol Name">SSH2</string>
+                <string name="Username">netops</string>
+                <dword name="[SSH2] Port">2222</dword>
+                <dword name="Is Session">1</dword>
+              </key>
+              <key name="Switch02">
+                <string name="Hostname">10.0.0.2</string>
+                <string name="Protocol Name">Telnet</string>
+                <dword name="Is Session">1</dword>
+              </key>
+            </key>
+          </key>
+        </key>
+      </VanDyke>
+    `;
+    const parsed = parseSecureCrtXmlSessions(xml);
+    assert.strictEqual(parsed.length, 2);
+    assert.strictEqual(parsed[0].name, 'Router01');
+    assert.strictEqual(parsed[0].folder, 'Prod/Core');
+    assert.strictEqual(parsed[0].type, 'ssh');
+    assert.strictEqual(parsed[0].port, 2222);
+    assert.strictEqual(parsed[0].username, 'netops');
+    assert.strictEqual(parsed[1].name, 'Switch02');
+    assert.strictEqual(parsed[1].type, 'telnet');
+    assert.strictEqual(parsed[1].port, 23);
   });
 
   await runTest('main.js enforces vault lock on credentials:exportFile, throttling on set/remove Master Password, and sanitizes sessions:exportFile', () => {

@@ -224,8 +224,9 @@ async function runTest(name, fn) {
     assert.strictEqual(reg.size(), 0);
   });
 
-  await runTest('main.js integrates stability fixes (reconnect guards, Telnet exitCode, logWriter & temp cleanup, recursive SFTP delete & read limit)', () => {
+  await runTest('main.js and src/main/sftp.js integrate stability fixes (reconnect guards, Telnet exitCode, logWriter & temp cleanup, recursive SFTP delete & read limit)', () => {
     const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+    const sftpSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'sftp.js'), 'utf8');
     assert.strictEqual(
       mainSrc.includes("sendToRenderer('term:exit', { tabId, code: 0 })"),
       false,
@@ -234,9 +235,10 @@ async function runTest(name, fn) {
     assert.ok(mainSrc.includes('terminals.get(tabId) === entry') || mainSrc.includes('terminals.get(tabId) !== entry'), 'Expected reconnect identity guard in main.js');
     assert.ok(mainSrc.includes('cleanupExternalEditFiles('), 'closeTerminal must call cleanupExternalEditFiles');
     assert.ok(mainSrc.includes('entry.logWriter'), 'main.js must use entry.logWriter');
-    assert.ok(mainSrc.includes('deleteSftpPathRecursive('), 'sftp:delete must use deleteSftpPathRecursive');
-    assert.ok(mainSrc.includes('readSftpFileWithLimit('), 'sftp:readFile must use readSftpFileWithLimit');
-    assert.ok(mainSrc.includes('readLocalFileWithLimit('), 'sftp:readFile must use readLocalFileWithLimit');
+    assert.ok(sftpSrc.includes('deleteSftpPathRecursive('), 'sftp:delete must use deleteSftpPathRecursive');
+    assert.ok(sftpSrc.includes('readSftpFileWithLimit('), 'sftp:readFile must use readSftpFileWithLimit');
+    assert.ok(sftpSrc.includes('readLocalFileWithLimit('), 'sftp:readFile must use readLocalFileWithLimit');
+    assert.ok(sftpSrc.includes('buildExternalEditTempPath('), 'sftp:editExternal must use buildExternalEditTempPath');
     assert.ok(mainSrc.includes('createTelnetParser('), 'openTelnetTerminal must use createTelnetParser');
     assert.ok(mainSrc.includes('createHostKeyPromptRegistry('), 'main.js must use createHostKeyPromptRegistry');
   });

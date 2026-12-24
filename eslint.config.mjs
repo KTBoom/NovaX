@@ -24,7 +24,7 @@ export default [
     ignores: ['dist/**', 'node_modules/**', 'build/**', 'docs/**']
   },
   {
-    files: ['src/*.js', 'scripts/*.js'],
+    files: ['src/*.js', 'src/main/**/*.js', 'scripts/*.js'],
     ignores: [
       'src/highlight-engine.js',
       'src/subnet-calc.js',
