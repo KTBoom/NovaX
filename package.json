@@ -63,7 +63,7 @@
     "ssh2": "^1.16.0"
   },
   "devDependencies": {
-    "electron": "^35.0.0",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "eslint": "^10.17.0",
     "globals": "^17.15.1"

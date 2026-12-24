@@ -1478,8 +1478,12 @@ function createWindow() {
 
   if (process.argv.includes('--smoke-test')) {
     const errors = [];
-    mainWindow.webContents.on('console-message', (_e, level, message) => {
-      if (level >= 3) errors.push(message);
+    mainWindow.webContents.on('console-message', (event, level, message) => {
+      const isErr = typeof level === 'number'
+        ? level >= 3
+        : (event?.level === 'error' || Number(event?.level) >= 3);
+      const msg = typeof message === 'string' ? message : String(event?.message || '');
+      if (isErr && msg) errors.push(msg);
     });
     mainWindow.webContents.on('did-fail-load', (_e, code, desc) => {
       errors.push(`did-fail-load ${code}: ${desc}`);
