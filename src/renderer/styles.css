@@ -7097,3 +7097,121 @@ html, body {
   border-bottom: 1px solid rgba(245, 158, 11, 0.3);
   font-size: 11px;
 }
+
+/* Custom Dark Confirm Modal & Non-Blocking Toast Stack */
+#confirm-modal {
+  z-index: 5000;
+}
+.confirm-modal-dialog {
+  width: 420px;
+  max-width: calc(100vw - 32px);
+}
+.confirm-modal-message {
+  margin: 2px 0 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #e4e4e7;
+  white-space: pre-line;
+  word-break: break-word;
+}
+.moba-btn.danger {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #fff;
+}
+.moba-btn.danger:hover {
+  background: #b91c1c;
+  border-color: #f87171;
+}
+#confirm-modal.is-danger .modal-title-icon {
+  color: #f87171;
+}
+#confirm-modal:not(.is-danger) .modal-title-icon {
+  color: #facc15;
+}
+
+.toast-container {
+  position: fixed;
+  right: 16px;
+  bottom: 34px;
+  z-index: 6000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 390px;
+  pointer-events: none;
+}
+.novax-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #1e1e24;
+  border: 1px solid #3f3f46;
+  border-left: 3px solid #38bdf8;
+  color: #f4f4f5;
+  font-size: 12.5px;
+  line-height: 1.42;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  animation: toastIn 160ms ease-out;
+}
+.novax-toast.toast-info {
+  border-left-color: #38bdf8;
+}
+.novax-toast.toast-warn {
+  border-left-color: #facc15;
+}
+.novax-toast.toast-error {
+  border-left-color: #f87171;
+}
+.novax-toast.is-leaving {
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+.novax-toast-ico {
+  flex-shrink: 0;
+  font-size: 14px;
+  line-height: 1.3;
+}
+.novax-toast.toast-info .novax-toast-ico {
+  color: #38bdf8;
+}
+.novax-toast.toast-warn .novax-toast-ico {
+  color: #facc15;
+}
+.novax-toast.toast-error .novax-toast-ico {
+  color: #f87171;
+}
+.novax-toast-msg {
+  flex: 1;
+  white-space: pre-line;
+  word-break: break-word;
+}
+.novax-toast-close {
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  color: #a1a1aa;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 3px;
+}
+.novax-toast-close:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

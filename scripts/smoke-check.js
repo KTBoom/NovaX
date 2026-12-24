@@ -88,6 +88,8 @@ try {
     || !report.hasNetToolsModal
     || !report.hasVaultModal
     || !report.hasHighlightModal
+    || !report.hasConfirmModal
+    || !report.hasToastContainer
     || !iniExists
     || hasDataFolder
     || leakedPlaintext

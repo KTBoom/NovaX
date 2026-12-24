@@ -535,6 +535,161 @@ function hideContextMenu() {
   els.contextMenu.classList.add('hidden');
 }
 
+let confirmModalQueue = Promise.resolve();
+
+function showConfirmModal({
+  title = 'Confirm',
+  message = '',
+  confirmText = 'Confirm',
+  cancelText = 'Cancel',
+  danger = false
+} = {}) {
+  const run = () => new Promise((resolve) => {
+    const modal = document.getElementById('confirm-modal');
+    const titleEl = document.getElementById('confirm-modal-title');
+    const msgEl = document.getElementById('confirm-modal-message');
+    const okBtn = document.getElementById('btn-confirm-ok');
+    const cancelBtn = document.getElementById('btn-confirm-cancel');
+    const closeBtn = document.getElementById('btn-confirm-close');
+
+    if (!modal || !titleEl || !msgEl || !okBtn || !cancelBtn || !closeBtn) {
+      resolve(false);
+      return;
+    }
+
+    const prevFocused = document.activeElement;
+    titleEl.textContent = title;
+    msgEl.textContent = String(message ?? '');
+    okBtn.textContent = confirmText;
+    cancelBtn.textContent = cancelText;
+    modal.classList.toggle('is-danger', Boolean(danger));
+    okBtn.classList.toggle('danger', Boolean(danger));
+    okBtn.classList.toggle('primary', !danger);
+    modal.classList.remove('hidden');
+
+    let settled = false;
+    const finish = (accepted) => {
+      if (settled) return;
+      settled = true;
+      modal.classList.add('hidden');
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      closeBtn.removeEventListener('click', onCancel);
+      modal.removeEventListener('click', onBackdrop);
+      window.removeEventListener('keydown', onKeyDown, true);
+
+      if (prevFocused && typeof prevFocused.focus === 'function' && document.contains(prevFocused)) {
+        try { prevFocused.focus(); } catch {}
+      } else {
+        const hasOpenModal = Boolean(document.querySelector('.modal-backdrop:not(.hidden)'));
+        if (!hasOpenModal) {
+          getTab(state.activeTabId)?.term?.focus();
+        }
+      }
+      resolve(Boolean(accepted));
+    };
+
+    const onOk = () => finish(true);
+    const onCancel = () => finish(false);
+    const onBackdrop = (e) => {
+      if (e.target === modal) finish(false);
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        finish(false);
+      } else if (e.key === 'Enter') {
+        if (document.activeElement === cancelBtn || document.activeElement === closeBtn) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          finish(false);
+        } else {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          finish(true);
+        }
+      }
+    };
+
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    closeBtn.addEventListener('click', onCancel);
+    modal.addEventListener('click', onBackdrop);
+    window.addEventListener('keydown', onKeyDown, true);
+
+    if (danger) cancelBtn.focus();
+    else okBtn.focus();
+  });
+
+  const next = confirmModalQueue.then(run, run);
+  confirmModalQueue = next.catch(() => {});
+  return next;
+}
+
+function showToast(message, type = 'info', durationMs = 4500) {
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+
+  const safeType = type === 'error' || type === 'warn' ? type : 'info';
+  while (container.children.length >= 4) {
+    container.firstElementChild?.remove();
+  }
+
+  const toast = document.createElement('div');
+  toast.className = `novax-toast toast-${safeType}`;
+  toast.setAttribute('role', safeType === 'error' ? 'alert' : 'status');
+
+  const ico = document.createElement('span');
+  ico.className = 'novax-toast-ico';
+  ico.textContent = safeType === 'error' ? '✕' : safeType === 'warn' ? '⚠' : 'ℹ';
+
+  const msg = document.createElement('span');
+  msg.className = 'novax-toast-msg';
+  msg.textContent = String(message ?? '');
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'novax-toast-close';
+  closeBtn.setAttribute('aria-label', 'Dismiss notification');
+  closeBtn.textContent = '✕';
+
+  toast.appendChild(ico);
+  toast.appendChild(msg);
+  toast.appendChild(closeBtn);
+  container.appendChild(toast);
+
+  let dismissed = false;
+  let timer = null;
+  let remaining = Math.max(1500, Number(durationMs) || 4500);
+  let startedAt = Date.now();
+
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    clearTimeout(timer);
+    toast.classList.add('is-leaving');
+    setTimeout(() => { toast.remove(); }, 160);
+  };
+
+  const startTimer = (ms) => {
+    clearTimeout(timer);
+    startedAt = Date.now();
+    timer = setTimeout(dismiss, Math.max(1500, ms));
+  };
+
+  closeBtn.addEventListener('click', dismiss);
+  toast.addEventListener('mouseenter', () => {
+    clearTimeout(timer);
+    remaining = Math.max(1500, remaining - (Date.now() - startedAt));
+  });
+  toast.addEventListener('mouseleave', () => {
+    if (!dismissed) startTimer(remaining);
+  });
+
+  startTimer(remaining);
+}
+
 function askInputModal({ title = 'Input', label = 'Value', defaultValue = '', placeholder = '' }) {
   return new Promise((resolve) => {
     els.inputModalTitle.textContent = title;
@@ -624,18 +779,18 @@ function renderTabs() {
           {
             icon: CLOSE_OTHER_TABS_ICON,
             label: 'Close other tabs',
-            onClick: () => {
+            onClick: async () => {
               for (const other of [...state.tabs]) {
-                closeTab(other.id);
+                await closeTab(other.id);
               }
             }
           },
           {
             icon: CLOSE_ALL_TABS_ICON,
             label: 'Close all tabs',
-            onClick: () => {
+            onClick: async () => {
               for (const t of [...state.tabs]) {
-                closeTab(t.id);
+                await closeTab(t.id);
               }
             }
           },
@@ -796,10 +951,10 @@ function renderTabs() {
         {
           icon: CLOSE_OTHER_TABS_ICON,
           label: 'Close other tabs',
-          onClick: () => {
+          onClick: async () => {
             state.homeTabOpen = false;
             for (const other of [...state.tabs]) {
-              if (other.id !== tab.id) closeTab(other.id);
+              if (other.id !== tab.id) await closeTab(other.id);
             }
             activateTab(tab.id);
           }
@@ -807,9 +962,9 @@ function renderTabs() {
         {
           icon: CLOSE_ALL_TABS_ICON,
           label: 'Close all tabs',
-          onClick: () => {
+          onClick: async () => {
             for (const t of [...state.tabs]) {
-              closeTab(t.id);
+              await closeTab(t.id);
             }
           }
         },
@@ -921,9 +1076,13 @@ async function pasteToMultiExec(sourceTabId = null) {
     if (!clipText) return;
     if (state.settings?.pasteWarnMultiline !== false && /\r|\n/.test(clipText)) {
       const lineCount = clipText.split(/\r?\n/).length;
-      if (!window.confirm(`Clipboard contains multiple lines (${lineCount} lines).\nAre you sure you want to paste into the terminal?`)) {
-        return;
-      }
+      const ok = await showConfirmModal({
+        title: 'Paste Multiple Lines',
+        message: `Clipboard contains multiple lines (${lineCount} lines).\nAre you sure you want to paste into the terminal?`,
+        confirmText: 'Paste',
+        danger: false
+      });
+      if (!ok) return;
     }
     const targets = state.multiExec && (!sourceTabId || !state.multiExecExcludedIds.has(sourceTabId))
       ? getMultiExecIncludedTabs()
@@ -1082,11 +1241,7 @@ function renderMultiExecGrid() {
 function enterMultiExecMode() {
   const eligible = getMultiExecEligibleTabs();
   if (eligible.length < 2) {
-    window.alert(
-      'Multi-execution mode allows you to run a single command on all opened terminals.\n'
-      + 'Using this feature with less than 2 terminals opened is useless:\n'
-      + 'you should try to open several terminals before clicking on this option.'
-    );
+    showToast('MultiExec requires at least 2 open terminal tabs.', 'warn', 5000);
     return;
   }
   state.multiExec = true;
@@ -1189,7 +1344,7 @@ function persistLastOpenSessions() {
   window.mobaApi.sessions.saveLast?.(snapshot);
 }
 
-function closeTab(tabId) {
+async function closeTab(tabId) {
   if (tabId === HOME_TAB_ID) {
     if (state.tabs.length === 0) {
       state.homeTabOpen = true;
@@ -1207,11 +1362,17 @@ function closeTab(tabId) {
   if (idx < 0) return;
   const candidate = state.tabs[idx];
   if (state.settings?.closePrompt && candidate.status === 'connected') {
-    if (!window.confirm(`Are you sure you want to close active session "${candidate.title}"?`)) {
-      return;
-    }
+    const ok = await showConfirmModal({
+      title: 'Close Active Session',
+      message: `Are you sure you want to close active session "${candidate.title}"?`,
+      confirmText: 'Close Session',
+      danger: false
+    });
+    if (!ok) return;
   }
-  const [removed] = state.tabs.splice(idx, 1);
+  const freshIdx = state.tabs.findIndex((t) => t.id === tabId);
+  if (freshIdx < 0) return;
+  const [removed] = state.tabs.splice(freshIdx, 1);
   state.multiExecExcludedIds.delete(tabId);
   window.mobaApi.term.close(tabId);
   disposeTabWebgl(removed);
@@ -2037,7 +2198,13 @@ async function deleteFolderFlow(folderName, deleteSessions = false) {
   const msg = deleteSessions
     ? `Delete folder "${folderName}" and all sessions inside it?`
     : `Delete folder "${folderName}"?`;
-  if (!window.confirm(msg)) return;
+  const ok = await showConfirmModal({
+    title: 'Delete Folder',
+    message: msg,
+    confirmText: 'Delete',
+    danger: true
+  });
+  if (!ok) return;
   const res = await window.mobaApi.folders.delete(folderName, deleteSessions);
   state.sessions = res.sessions;
   state.folders = res.folders;
@@ -2291,7 +2458,13 @@ function renderSessions() {
             icon: '<span style="color:#f87171">&#128465;</span>',
             label: 'Delete sessions',
             onClick: async () => {
-              if (!window.confirm(`Delete ${targets.length} selected session(s)?`)) return;
+              const ok = await showConfirmModal({
+                title: 'Delete Sessions',
+                message: `Delete ${targets.length} selected session(s)?`,
+                confirmText: 'Delete',
+                danger: true
+              });
+              if (!ok) return;
               state.sessions = await window.mobaApi.sessions.deleteMany(targets.map((x) => x.id));
               state.selectedSessionIds.clear();
               renderSessions();
@@ -2364,7 +2537,13 @@ function renderSessions() {
           icon: '<span style="color:#f87171">&#128465;</span>',
           label: 'Delete session',
           onClick: async () => {
-            if (!window.confirm(`Delete session "${s.name || s.host || 'Untitled'}"?`)) return;
+            const ok = await showConfirmModal({
+              title: 'Delete Session',
+              message: `Delete session "${s.name || s.host || 'Untitled'}"?`,
+              confirmText: 'Delete',
+              danger: true
+            });
+            if (!ok) return;
             state.sessions = await window.mobaApi.sessions.delete(s.id);
             state.selectedSessionIds.delete(s.id);
             renderSessions();
@@ -3976,7 +4155,7 @@ function typeEntryToActiveTerminal(entry, appendEnter = true, triggerBtn = null)
   if (!entry) return false;
   const active = getTab(state.activeTabId);
   if (!active || active.isSftpOnly) {
-    window.alert('No active terminal tab is open. Open an SSH, Telnet, or Local terminal tab first.');
+    showToast('No active terminal tab is open. Open an SSH, Telnet, or Local terminal tab first.', 'warn');
     return false;
   }
 
@@ -4426,7 +4605,13 @@ function renderSidebarVault() {
           menuItems.push({
             label: 'Delete entry',
             onClick: async () => {
-              if (!window.confirm(`Delete "${titleText}" from the Vault?`)) return;
+              const ok = await showConfirmModal({
+                title: 'Delete Vault Entry',
+                message: `Delete "${titleText}" from the Vault?`,
+                confirmText: 'Delete',
+                danger: true
+              });
+              if (!ok) return;
               state.credentials = await window.mobaApi.credentials.delete(entry.id);
               renderSidebarVault();
               renderCredentialDropdown(els.fieldCredential?.value || '');
@@ -5568,7 +5753,13 @@ function setupEvents() {
     openCredentialsModal('credential');
   });
   document.getElementById('btn-kh-clear-all')?.addEventListener('click', async () => {
-    if (!window.confirm('Remove all saved SSH host keys (known_hosts)?')) return;
+    const ok = await showConfirmModal({
+      title: 'Clear Trusted Host Keys',
+      message: 'Remove all saved SSH host keys (known_hosts)?',
+      confirmText: 'Remove All',
+      danger: true
+    });
+    if (!ok) return;
     await window.mobaApi.knownHosts.deleteAll();
     renderKnownHostsTable();
   });
@@ -5767,7 +5958,7 @@ function setupEvents() {
       ...Object.keys(BUILTIN_COLOR_SCHEMES)
     ]);
     if (reserved.has(trimmed) || (customs[trimmed] && trimmed !== curVal)) {
-      window.alert('Sorry, this color theme already exists.');
+      showToast('A color theme with this name already exists.', 'warn');
       return;
     }
     if (isRenamingExisting && trimmed !== curVal) {
@@ -5785,7 +5976,13 @@ function setupEvents() {
     const curVal = sel.value;
     const customs = { ...(state.settings?.customColorThemes || {}) };
     if (!customs[curVal]) return;
-    if (!window.confirm('Are you sure you want to remove this custom color theme from the list?')) return;
+    const ok = await showConfirmModal({
+      title: 'Remove Color Theme',
+      message: 'Are you sure you want to remove this custom color theme from the list?',
+      confirmText: 'Remove',
+      danger: true
+    });
+    if (!ok) return;
     delete customs[curVal];
     state.settings = await window.mobaApi.settings.save({ ...state.settings, customColorThemes: customs });
     populateSchemeDropdownElement(sel, 'Custom color theme');
@@ -5796,7 +5993,7 @@ function setupEvents() {
     const res = await window.mobaApi.colors.importFile();
     if (!res || res.canceled) return;
     if (!res.ok) {
-      window.alert(res.error || 'Sorry, this color theme file format is not supported.');
+      showToast(res.error || 'This color theme file format is not supported.', 'error', 5500);
       return;
     }
     const importedPal = normalizePaletteObj(res.colors);
@@ -6177,7 +6374,13 @@ function setupEvents() {
   document.getElementById('btn-cred-del-selected')?.addEventListener('click', async () => {
     if (!vaultState.selectedId) return;
     const selected = state.credentials.find((c) => c.id === vaultState.selectedId);
-    if (!window.confirm(`Delete "${selected?.name || selected?.servername || 'this entry'}" from the Vault?`)) return;
+    const ok = await showConfirmModal({
+      title: 'Delete Vault Entry',
+      message: `Delete "${selected?.name || selected?.servername || 'this entry'}" from the Vault?`,
+      confirmText: 'Delete',
+      danger: true
+    });
+    if (!ok) return;
     state.credentials = await window.mobaApi.credentials.delete(vaultState.selectedId);
     vaultState.selectedId = null;
     vaultState.editMode = false;
@@ -6185,7 +6388,13 @@ function setupEvents() {
     renderCredentialDropdown(els.fieldCredential?.value || '');
   });
   document.getElementById('btn-cred-del-all')?.addEventListener('click', async () => {
-    if (!window.confirm('Clear all auto-saved Session Passwords?')) return;
+    const ok = await showConfirmModal({
+      title: 'Clear Saved Passwords',
+      message: 'Clear all auto-saved Session Passwords?',
+      confirmText: 'Clear All',
+      danger: true
+    });
+    if (!ok) return;
     state.credentials = await window.mobaApi.credentials.deleteAll('password');
     vaultState.selectedId = null;
     renderVaultUi();
@@ -6198,7 +6407,7 @@ function setupEvents() {
       } else if (res?.locked) {
         openMasterPassModal('unlock', () => { doExport(); });
       } else if (res?.error) {
-        window.alert(res.error);
+        showToast(res.error, 'error', 5500);
       }
     };
     if (isVaultLocked()) {
@@ -6216,7 +6425,7 @@ function setupEvents() {
         renderCredentialDropdown(els.fieldCredential?.value || '');
         if (els.statusText) els.statusText.textContent = `Imported ${res.importedCount} entries into Password Vault.`;
       } else if (res?.error) {
-        window.alert(res.error);
+        showToast(res.error, 'error', 5500);
       }
     };
     if (isVaultLocked()) {
@@ -7654,9 +7863,13 @@ function renderSnippetsList() {
             const totalInCat = state.snippets.filter(
               (s) => (String(s.category || 'General').trim() || 'General') === cat
             ).length;
-            if (!window.confirm(`Delete category "${cat}" and all ${totalInCat} macro${totalInCat === 1 ? '' : 's'} inside it?`)) {
-              return;
-            }
+            const ok = await showConfirmModal({
+              title: 'Delete Macro Category',
+              message: `Delete category "${cat}" and all ${totalInCat} macro${totalInCat === 1 ? '' : 's'} inside it?`,
+              confirmText: 'Delete',
+              danger: true
+            });
+            if (!ok) return;
             state.snippets = await window.mobaApi.snippets.deleteCategory(cat);
             state.collapsedSnippetCats.delete(cat);
             renderSnippetsList();
@@ -9154,7 +9367,13 @@ function renderSshKeysList() {
       openDeployTabWithKey(k);
     });
     card.querySelector('.sk-btn-del')?.addEventListener('click', async () => {
-      if (!window.confirm(`Delete SSH key "${k.name}" (${k.pubFileName}${k.hasPrivate ? ' and private key' : ''})?`)) return;
+      const ok = await showConfirmModal({
+        title: 'Delete SSH Key',
+        message: `Delete SSH key "${k.name}" (${k.pubFileName}${k.hasPrivate ? ' and private key' : ''})?`,
+        confirmText: 'Delete',
+        danger: true
+      });
+      if (!ok) return;
       const delRes = await window.mobaApi.sshKeys.delete(k.name);
       if (delRes?.ok) {
         cachedSshKeys = delRes.keys || [];
@@ -9486,7 +9705,13 @@ async function applyBulkEdit() {
   if (!Object.keys(patch).length) return;
   const preview = await window.mobaApi.sessions.bulkEdit(patch, getBulkScopeOpts(true));
   if (!preview?.changed) return;
-  if (!window.confirm(`Change ${Object.keys(patch).length} setting(s) on ${preview.changed} session(s)?`)) return;
+  const ok = await showConfirmModal({
+    title: 'Apply Bulk Edit',
+    message: `Change ${Object.keys(patch).length} setting(s) on ${preview.changed} session(s)?`,
+    confirmText: 'Apply Changes',
+    danger: false
+  });
+  if (!ok) return;
   const res = await window.mobaApi.sessions.bulkEdit(patch, getBulkScopeOpts(false));
   if (res?.ok) {
     if (res.sessions) state.sessions = res.sessions;

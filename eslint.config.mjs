@@ -14,6 +14,7 @@ const bugCatcherRules = {
   'no-self-assign': 'error',
   'no-compare-neg-zero': 'error',
   'no-cond-assign': ['error', 'except-parens'],
+  'no-alert': 'error',
   'use-isnan': 'error',
   'valid-typeof': 'error'
 };
