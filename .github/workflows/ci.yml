@@ -40,3 +40,6 @@ jobs:
 
       - name: Run Main Security & Integrity tests
         run: node scripts/test-main-security.js
+
+      - name: Run Stability & Performance Utils tests
+        run: node scripts/test-stability-utils.js

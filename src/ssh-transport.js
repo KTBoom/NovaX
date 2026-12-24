@@ -1,7 +1,13 @@
 const net = require('net');
 
-function connectOverHttpProxy(proxy, targetHost, targetPort) {
+function connectOverHttpProxy(proxy, targetHost, targetPort, opts = {}) {
+  const timeoutMs = Math.max(50, Number(opts.timeoutMs) || 15000);
+  const maxHeaderBytes = 16384;
+
   return new Promise((resolve, reject) => {
+    let settled = false;
+    let buf = Buffer.alloc(0);
+
     const sock = net.connect(Number(proxy.port) || 8080, proxy.host, () => {
       let req = `CONNECT ${targetHost}:${targetPort} HTTP/1.1\r\nHost: ${targetHost}:${targetPort}\r\n`;
       if (proxy.login) {
@@ -11,64 +17,191 @@ function connectOverHttpProxy(proxy, targetHost, targetPort) {
       req += '\r\n';
       sock.write(req);
     });
-    sock.once('data', (chunk) => {
-      const line = chunk.toString('utf8').split('\r\n')[0] || '';
-      if (/^HTTP\/\d\.\d\s+200/i.test(line)) resolve(sock);
-      else {
-        sock.destroy();
-        reject(new Error(`HTTP Proxy error: ${line}`));
+
+    const cleanupListeners = () => {
+      sock.removeListener('readable', onReadable);
+      sock.removeListener('error', onError);
+      sock.removeListener('close', onClose);
+      sock.removeListener('end', onEnd);
+      sock.removeListener('timeout', onTimeout);
+      sock.setTimeout(0);
+    };
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+      try { sock.destroy(); } catch {}
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
+
+    const onError = (err) => fail(err);
+    const onClose = () => fail(new Error('HTTP Proxy connection closed before handshake completed'));
+    const onEnd = () => fail(new Error('HTTP Proxy connection ended before handshake completed'));
+    const onTimeout = () => fail(new Error(`HTTP Proxy handshake timed out (${timeoutMs}ms)`));
+
+    const processChunk = (chunk) => {
+      if (settled) return;
+      buf = Buffer.concat([buf, chunk]);
+      const headerEnd = buf.indexOf('\r\n\r\n');
+      if (headerEnd < 0) {
+        if (buf.length > maxHeaderBytes) {
+          fail(new Error('HTTP Proxy response header too large'));
+        }
+        return;
       }
-    });
-    sock.once('error', reject);
+
+      const headerStr = buf.subarray(0, headerEnd).toString('utf8');
+      const line = headerStr.split('\r\n')[0] || '';
+      const leftover = buf.subarray(headerEnd + 4);
+
+      if (!/^HTTP\/\d\.\d\s+200/i.test(line)) {
+        return fail(new Error(`HTTP Proxy error: ${line}`));
+      }
+
+      settled = true;
+      cleanupListeners();
+      if (leftover.length > 0) {
+        sock.unshift(leftover);
+      }
+      resolve(sock);
+    };
+
+    const onReadable = () => {
+      while (!settled) {
+        const chunk = sock.read();
+        if (chunk === null) break;
+        processChunk(chunk);
+      }
+    };
+
+    sock.setTimeout(timeoutMs);
+    sock.on('readable', onReadable);
+    sock.on('error', onError);
+    sock.on('close', onClose);
+    sock.on('end', onEnd);
+    sock.on('timeout', onTimeout);
   });
 }
 
-function connectOverSocks5Proxy(proxy, targetHost, targetPort) {
+function connectOverSocks5Proxy(proxy, targetHost, targetPort, opts = {}) {
+  const timeoutMs = Math.max(50, Number(opts.timeoutMs) || 15000);
+
   return new Promise((resolve, reject) => {
+    let settled = false;
+    let stage = 'greeting';
+    let buf = Buffer.alloc(0);
+
     const sock = net.connect(Number(proxy.port) || 1080, proxy.host, () => {
       const methods = proxy.login ? Buffer.from([0x05, 0x02, 0x00, 0x02]) : Buffer.from([0x05, 0x01, 0x00]);
       sock.write(methods);
     });
-    let stage = 'greeting';
-    const onData = (buf) => {
-      if (stage === 'greeting') {
-        if (buf[0] !== 0x05 || buf[1] === 0xff) {
-          sock.destroy();
-          return reject(new Error('SOCKS5 handshake rejected'));
-        }
-        if (buf[1] === 0x02) {
-          stage = 'auth';
-          const u = Buffer.from(proxy.login || '');
-          const p = Buffer.from(proxy.password || '');
-          sock.write(Buffer.concat([Buffer.from([0x01, u.length]), u, Buffer.from([p.length]), p]));
-        } else {
+
+    const cleanupListeners = () => {
+      sock.removeListener('readable', onReadable);
+      sock.removeListener('error', onError);
+      sock.removeListener('close', onClose);
+      sock.removeListener('end', onEnd);
+      sock.removeListener('timeout', onTimeout);
+      sock.setTimeout(0);
+    };
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+      try { sock.destroy(); } catch {}
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
+
+    const sendConnectRequest = () => {
+      const h = Buffer.from(targetHost);
+      const portBuf = Buffer.alloc(2);
+      portBuf.writeUInt16BE(Number(targetPort) || 22);
+      sock.write(Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x03, h.length]), h, portBuf]));
+    };
+
+    const onError = (err) => fail(err);
+    const onClose = () => fail(new Error('SOCKS5 connection closed before handshake completed'));
+    const onEnd = () => fail(new Error('SOCKS5 connection ended before handshake completed'));
+    const onTimeout = () => fail(new Error(`SOCKS5 handshake timed out (${timeoutMs}ms)`));
+
+    const processChunk = (chunk) => {
+      if (settled) return;
+      buf = Buffer.concat([buf, chunk]);
+
+      while (!settled) {
+        if (stage === 'greeting') {
+          if (buf.length < 2) return;
+          const ver = buf[0];
+          const method = buf[1];
+          buf = buf.subarray(2);
+          if (ver !== 0x05 || method === 0xff) {
+            return fail(new Error('SOCKS5 handshake rejected'));
+          }
+          if (method === 0x02) {
+            stage = 'auth';
+            const u = Buffer.from(proxy.login || '');
+            const p = Buffer.from(proxy.password || '');
+            sock.write(Buffer.concat([Buffer.from([0x01, u.length]), u, Buffer.from([p.length]), p]));
+          } else {
+            stage = 'connect';
+            sendConnectRequest();
+          }
+        } else if (stage === 'auth') {
+          if (buf.length < 2) return;
+          const status = buf[1];
+          buf = buf.subarray(2);
+          if (status !== 0x00) {
+            return fail(new Error('SOCKS5 authentication failed'));
+          }
           stage = 'connect';
-          const h = Buffer.from(targetHost);
-          const portBuf = Buffer.alloc(2);
-          portBuf.writeUInt16BE(Number(targetPort) || 22);
-          sock.write(Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x03, h.length]), h, portBuf]));
+          sendConnectRequest();
+        } else if (stage === 'connect') {
+          if (buf.length < 4) return;
+          if (buf[1] !== 0x00) {
+            return fail(new Error(`SOCKS5 connect failed (code ${buf[1]})`));
+          }
+          const atyp = buf[3];
+          let replyLen = 0;
+          if (atyp === 0x01) {
+            replyLen = 10;
+          } else if (atyp === 0x03) {
+            if (buf.length < 5) return;
+            replyLen = 7 + buf[4];
+          } else if (atyp === 0x04) {
+            replyLen = 22;
+          } else {
+            return fail(new Error(`SOCKS5 unsupported address type (${atyp})`));
+          }
+          if (buf.length < replyLen) return;
+
+          const leftover = buf.subarray(replyLen);
+          settled = true;
+          cleanupListeners();
+          if (leftover.length > 0) {
+            sock.unshift(leftover);
+          }
+          resolve(sock);
+          return;
         }
-      } else if (stage === 'auth') {
-        if (buf[1] !== 0x00) {
-          sock.destroy();
-          return reject(new Error('SOCKS5 authentication failed'));
-        }
-        stage = 'connect';
-        const h = Buffer.from(targetHost);
-        const portBuf = Buffer.alloc(2);
-        portBuf.writeUInt16BE(Number(targetPort) || 22);
-        sock.write(Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x03, h.length]), h, portBuf]));
-      } else if (stage === 'connect') {
-        sock.removeListener('data', onData);
-        if (buf[1] !== 0x00) {
-          sock.destroy();
-          return reject(new Error(`SOCKS5 connect failed (code ${buf[1]})`));
-        }
-        resolve(sock);
       }
     };
-    sock.on('data', onData);
-    sock.once('error', reject);
+
+    const onReadable = () => {
+      while (!settled) {
+        const chunk = sock.read();
+        if (chunk === null) break;
+        processChunk(chunk);
+      }
+    };
+
+    sock.setTimeout(timeoutMs);
+    sock.on('readable', onReadable);
+    sock.on('error', onError);
+    sock.on('close', onClose);
+    sock.on('end', onEnd);
+    sock.on('timeout', onTimeout);
   });
 }
 
@@ -82,15 +215,25 @@ function forwardThroughSshJump({
   buildSshConnectOpts
 }) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (err, stream) => {
+      if (settled) return;
+      settled = true;
+      if (err) reject(err);
+      else resolve(stream);
+    };
+
     const jc = createSshClient();
     jumpClients.push(jc);
     jc.on('ready', () => {
       jc.forwardOut('127.0.0.1', 0, targetHost, Number(targetPort) || 22, (err, stream) => {
-        if (err) reject(err);
-        else resolve(stream);
+        if (err) done(err);
+        else done(null, stream);
       });
     });
-    jc.on('error', reject);
+    jc.on('error', (err) => done(err));
+    jc.once('close', () => done(new Error('Jump host connection closed before ready')));
+    jc.once('end', () => done(new Error('Jump host connection ended before ready')));
     const opts = buildSshConnectOpts(jumpNode);
     if (sockInput) opts.sock = sockInput;
     jc.connect(opts);

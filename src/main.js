@@ -22,6 +22,17 @@ const {
   isFatalTunnelError
 } = require('./ssh-transport');
 const { writeClipboardSafe } = require('./clipboard-utils');
+const {
+  MAX_EDITOR_FILE_BYTES,
+  createTabLogWriter,
+  buildExternalEditTempPath,
+  cleanupExternalEditFiles,
+  readLocalFileWithLimit,
+  readSftpFileWithLimit,
+  deleteSftpPathRecursive,
+  createTelnetParser,
+  createHostKeyPromptRegistry
+} = require('./stability-utils');
 
 const hostAppDataDir = (() => {
   try {
@@ -961,15 +972,16 @@ function resolveTerminalLogContext(tabId, ensureDir = false) {
   const s = cachedSettings || loadSettings();
   const baseHome = (s.terminalHomeDir || '').trim() || resolveDefaultDocumentsDir();
   let logDir = (s.logDirectory || '').trim() || path.join(baseHome, 'NovaX_Logs');
-  if (ensureDir) {
+  const entry = terminals.get(tabId);
+  if (ensureDir && (!entry || !entry.logDirPrepared)) {
     try {
       fs.mkdirSync(logDir, { recursive: true });
     } catch {
       logDir = path.join(resolveDefaultDocumentsDir(), 'NovaX_Logs');
       fs.mkdirSync(logDir, { recursive: true });
     }
+    if (entry) entry.logDirPrepared = true;
   }
-  const entry = terminals.get(tabId);
   let logFile = entry?.logFilePath || '';
   if (!logFile) {
     const fileName = formatMobaLogFilename((s.logFilename || '').trim(), entry);
@@ -1016,7 +1028,17 @@ function appendTerminalLog(tabId, rawData) {
       }
     }
     if (content) {
-      fs.appendFile(logFile, content, 'utf8', () => {});
+      if (entry) {
+        if (!entry.logWriter || entry.logWriter.getPath() !== logFile) {
+          if (entry.logWriter) {
+            try { entry.logWriter.close(); } catch {}
+          }
+          entry.logWriter = createTabLogWriter(logFile);
+        }
+        entry.logWriter.write(content);
+      } else {
+        fs.appendFile(logFile, content, 'utf8', () => {});
+      }
     }
   } catch {}
 }
@@ -1063,11 +1085,12 @@ function closeTerminal(tabId) {
   if (!entry) return;
   terminals.delete(tabId);
   try {
-    if (Array.isArray(entry.watchedTempFiles)) {
-      for (const tempFile of entry.watchedTempFiles) {
-        try { fs.unwatchFile(tempFile); } catch {}
-      }
+    if (entry.logWriter) {
+      try { entry.logWriter.close(); } catch {}
+      entry.logWriter = null;
     }
+    cleanupExternalEditFiles(entry.watchedTempFiles, entry.editTempDir);
+    entry.editTempDir = '';
     if (entry.kind === 'pty' && entry.pty) {
       entry.pty.kill();
     } else if (entry.kind === 'spawn' && entry.proc) {
@@ -1152,7 +1175,8 @@ function openLocalTerminal({ tabId, shell = 'powershell.exe', cwd, cols = 100, r
       });
 
       ptyProc.onExit(({ exitCode }) => {
-        terminals.delete(tabId);
+        if (terminals.get(tabId) !== entry) return;
+        closeTerminal(tabId);
         sendToRenderer('term:exit', { tabId, exitCode });
       });
 
@@ -1194,7 +1218,8 @@ function openLocalTerminal({ tabId, shell = 'powershell.exe', cwd, cols = 100, r
   proc.stdout.on('data', emitChunk);
   proc.stderr.on('data', emitChunk);
   proc.on('exit', (exitCode) => {
-    terminals.delete(tabId);
+    if (terminals.get(tabId) !== entry) return;
+    closeTerminal(tabId);
     sendToRenderer('term:exit', { tabId, exitCode: exitCode ?? 0 });
   });
   proc.on('error', (err) => {
@@ -1220,7 +1245,7 @@ const saveKnownHosts = (map) => {
   return clean;
 };
 
-const pendingHostKeyPrompts = new Map();
+const hostKeyPromptRegistry = createHostKeyPromptRegistry({ timeoutMs: 65000 });
 let hostKeyPromptSeq = 0;
 
 function parseSshHostKeyInfo(keyBuf) {
@@ -1261,8 +1286,9 @@ function createSshHostVerifier(host, port) {
 
       const requestId = `hk-${++hostKeyPromptSeq}-${Date.now()}`;
       const status = saved ? 'changed' : 'new';
-      pendingHostKeyPrompts.set(requestId, {
-        resolveDecision: (decision) => {
+      hostKeyPromptRegistry.add(
+        requestId,
+        (decision) => {
           if (decision === 'accept-save') {
             const nextMap = loadKnownHosts();
             const now = new Date().toISOString();
@@ -1283,8 +1309,9 @@ function createSshHostVerifier(host, port) {
           } else {
             verify(false);
           }
-        }
-      });
+        },
+        () => verify(false)
+      );
 
       sendToRenderer('ssh:hostKeyPrompt', {
         requestId,
@@ -1491,6 +1518,7 @@ function openSshTerminal({ tabId, config, cols = 100, rows = 30 }) {
           sendToRenderer('term:data', { tabId, data: data.toString('utf8') });
         });
         stream.on('close', () => {
+          if (terminals.get(tabId) !== entry) return;
           closeTerminal(tabId);
           sendToRenderer('term:exit', { tabId, exitCode: 0 });
         });
@@ -1500,15 +1528,17 @@ function openSshTerminal({ tabId, config, cols = 100, rows = 30 }) {
     });
 
     client.on('error', (err) => {
-      sendToRenderer('term:data', { tabId, data: `\r\n\x1b[31mSSH connection error: ${err.message}\x1b[0m\r\n` });
-      sendToRenderer('term:status', { tabId, status: 'error', label: err.message, isSsh: true });
-      closeTerminal(tabId);
+      if (terminals.get(tabId) === entry) {
+        sendToRenderer('term:data', { tabId, data: `\r\n\x1b[31mSSH connection error: ${err.message}\x1b[0m\r\n` });
+        sendToRenderer('term:status', { tabId, status: 'error', label: err.message, isSsh: true });
+        closeTerminal(tabId);
+      }
       finish({ ok: false, error: err.message });
     });
 
     client.on('close', () => {
-      if (terminals.has(tabId)) {
-        terminals.delete(tabId);
+      if (terminals.get(tabId) === entry) {
+        closeTerminal(tabId);
         sendToRenderer('term:exit', { tabId, exitCode: 0 });
       }
     });
@@ -1542,9 +1572,11 @@ function openSshTerminal({ tabId, config, cols = 100, rows = 30 }) {
         if (transport.sock) connectOpts.sock = transport.sock;
         client.connect(connectOpts);
       } catch (err) {
-        sendToRenderer('term:data', { tabId, data: `\r\n\x1b[31mGateway/Proxy error: ${err.message}\x1b[0m\r\n` });
-        sendToRenderer('term:status', { tabId, status: 'error', label: err.message, isSsh: true });
-        closeTerminal(tabId);
+        if (terminals.get(tabId) === entry) {
+          sendToRenderer('term:data', { tabId, data: `\r\n\x1b[31mGateway/Proxy error: ${err.message}\x1b[0m\r\n` });
+          sendToRenderer('term:status', { tabId, status: 'error', label: err.message, isSsh: true });
+          closeTerminal(tabId);
+        }
         finish({ ok: false, error: err.message });
       }
     })();
@@ -1604,67 +1636,37 @@ function openTelnetTerminal({ tabId, config, cols = 100, rows = 30 }) {
       finish({ ok: true });
     });
 
+    const telnetParser = createTelnetParser({
+      onWrite: (buf) => {
+        if (!socket.destroyed) socket.write(buf);
+      },
+      onNawsEnabled: () => {
+        entry.nawsEnabled = true;
+      },
+      getColsRows: () => ({ cols: entry.cols, rows: entry.rows })
+    });
+
     socket.on('data', (chunk) => {
-      const out = [];
-      let i = 0;
-      while (i < chunk.length) {
-        if (chunk[i] === 255 && i + 1 < chunk.length) {
-          const cmd = chunk[i + 1];
-          if (cmd === 255) {
-            out.push(255);
-            i += 2;
-          } else if (cmd >= 251 && cmd <= 254 && i + 2 < chunk.length) {
-            const opt = chunk[i + 2];
-            if (cmd === 253) { // DO
-              if (opt === 31) {
-                entry.nawsEnabled = true;
-                socket.write(Buffer.from([255, 251, 31]));
-                sendTelnetNaws(socket, entry.cols, entry.rows);
-              } else if (opt === 24 || opt === 1 || opt === 3) {
-                socket.write(Buffer.from([255, 251, opt]));
-              } else {
-                socket.write(Buffer.from([255, 252, opt]));
-              }
-            } else if (cmd === 251) { // WILL
-              if (opt === 1 || opt === 3) {
-                socket.write(Buffer.from([255, 253, opt]));
-              } else {
-                socket.write(Buffer.from([255, 254, opt]));
-              }
-            }
-            i += 3;
-          } else if (cmd === 250) { // SB ... IAC SE
-            let end = i + 2;
-            while (end + 1 < chunk.length && !(chunk[end] === 255 && chunk[end + 1] === 240)) {
-              end++;
-            }
-            if (chunk[i + 2] === 24 && chunk[i + 3] === 1) {
-              const ttype = Buffer.from('xterm-256color', 'ascii');
-              socket.write(Buffer.concat([Buffer.from([255, 250, 24, 0]), ttype, Buffer.from([255, 240])]));
-            }
-            i = end + 2;
-          } else {
-            i += 2;
-          }
-        } else {
-          out.push(chunk[i]);
-          i += 1;
-        }
-      }
-      if (out.length) {
-        sendToRenderer('term:data', { tabId, data: Buffer.from(out).toString('utf8') });
+      const outBuf = telnetParser.push(chunk);
+      if (outBuf.length) {
+        sendToRenderer('term:data', { tabId, data: outBuf.toString('utf8') });
       }
     });
 
     socket.on('error', (err) => {
-      sendToRenderer('term:data', { tabId, data: `\r\n\x1b[31mTelnet error: ${err.message}\x1b[0m\r\n` });
-      sendToRenderer('term:status', { tabId, status: 'error', label: err.message, isSsh: false });
+      if (terminals.get(tabId) === entry) {
+        sendToRenderer('term:data', { tabId, data: `\r\n\x1b[31mTelnet error: ${err.message}\x1b[0m\r\n` });
+        sendToRenderer('term:status', { tabId, status: 'error', label: err.message, isSsh: false });
+      }
       finish({ ok: false, error: err.message });
     });
 
     socket.on('close', () => {
-      sendToRenderer('term:status', { tabId, status: 'closed', label: 'Telnet disconnected', isSsh: false });
-      sendToRenderer('term:exit', { tabId, code: 0 });
+      if (terminals.get(tabId) === entry) {
+        closeTerminal(tabId);
+        sendToRenderer('term:status', { tabId, status: 'closed', label: 'Telnet disconnected', isSsh: false });
+        sendToRenderer('term:exit', { tabId, exitCode: 0 });
+      }
     });
   });
 }
@@ -3434,10 +3436,7 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
       return { ok: true };
     }
     const sftp = await getSftp(tabId);
-    await new Promise((resolve, reject) => {
-      const fn = isDir ? sftp.rmdir.bind(sftp) : sftp.unlink.bind(sftp);
-      fn(remotePath, (err) => (err ? reject(err) : resolve()));
-    });
+    await deleteSftpPathRecursive(sftp, remotePath, Boolean(isDir));
     return { ok: true };
   });
 
@@ -3703,18 +3702,12 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
 
   ipcMain.handle('sftp:readFile', async (_event, { tabId, remotePath }) => {
     if (isLocalTab(tabId)) {
-      const content = fs.readFileSync(remotePath, 'utf8');
+      const content = readLocalFileWithLimit(remotePath, MAX_EDITOR_FILE_BYTES);
       return { ok: true, content };
     }
     const sftp = await getSftp(tabId);
-    const chunks = [];
-    await new Promise((resolve, reject) => {
-      const stream = sftp.createReadStream(remotePath, { encoding: 'utf8' });
-      stream.on('data', (chunk) => chunks.push(chunk));
-      stream.on('error', reject);
-      stream.on('end', resolve);
-    });
-    return { ok: true, content: chunks.join('') };
+    const content = await readSftpFileWithLimit(sftp, remotePath, MAX_EDITOR_FILE_BYTES);
+    return { ok: true, content };
   });
 
   ipcMain.handle('sftp:writeFile', async (_event, { tabId, remotePath, content }) => {
@@ -3748,9 +3741,11 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
     const entry = terminals.get(tabId);
     if (!entry) throw new Error('Session is no longer active.');
 
-    const editDir = path.join(os.tmpdir(), 'NovaX_Edit', String(tabId).replace(/[^a-zA-Z0-9_-]/g, '_'));
+    const editRoot = path.join(os.tmpdir(), 'NovaX_Edit');
+    const tempFile = buildExternalEditTempPath(editRoot, tabId, remotePath);
+    const editDir = path.dirname(tempFile);
     fs.mkdirSync(editDir, { recursive: true });
-    const tempFile = path.join(editDir, path.posix.basename(remotePath) || 'remote_file.txt');
+    entry.editTempDir = editDir;
 
     if (isNewFile) {
       fs.writeFileSync(tempFile, '', 'utf8');
@@ -4192,6 +4187,10 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
     const s = cachedSettings || loadSettings();
     const current = entry.logEnabled !== undefined ? Boolean(entry.logEnabled) : s.logTerminalOutput !== false;
     entry.logEnabled = nextEnabled !== undefined && nextEnabled !== null ? Boolean(nextEnabled) : !current;
+    if (!entry.logEnabled && entry.logWriter) {
+      try { entry.logWriter.close(); } catch {}
+      entry.logWriter = null;
+    }
     const ctx = resolveTerminalLogContext(tabId, entry.logEnabled);
     return {
       ok: true,
@@ -4480,10 +4479,7 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
   });
 
   ipcMain.on('ssh:hostKeyResponse', (_event, { requestId, decision }) => {
-    const pending = pendingHostKeyPrompts.get(requestId);
-    if (!pending) return;
-    pendingHostKeyPrompts.delete(requestId);
-    pending.resolveDecision(decision);
+    hostKeyPromptRegistry.resolve(requestId, decision);
   });
 
   ipcMain.handle('monitor:poll', async (_event, { tabId }) => {
@@ -4516,6 +4512,10 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
 
   app.on('before-quit', () => {
     scrubSecretClipboardNow();
+    hostKeyPromptRegistry.clearAll();
+    for (const tabId of [...terminals.keys()]) {
+      closeTerminal(tabId);
+    }
     iniManager.flushSync(false);
     stopAllTraceroutes();
     for (const id of [...activeTunnels.keys()]) {

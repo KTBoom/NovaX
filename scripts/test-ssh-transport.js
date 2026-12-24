@@ -1,4 +1,5 @@
 const assert = require('assert');
+const net = require('net');
 const { EventEmitter } = require('events');
 
 const Transport = require('../src/ssh-transport');
@@ -142,6 +143,168 @@ function createFakeSshClient({ failOnConnect = false, failForward = false, log =
 
     assert.strictEqual(proxyDestroyed, true, 'Proxy socket must be destroyed on mid-chain failure');
     assert.ok(log.some((e) => e.action === 'end'), 'First jump client must be ended on mid-chain failure');
+  });
+
+  function withTcpServer(onConnection) {
+    return new Promise((resolve, reject) => {
+      const conns = new Set();
+      const server = net.createServer((c) => {
+        conns.add(c);
+        c.once('close', () => conns.delete(c));
+        onConnection(c);
+      });
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        const { port } = server.address();
+        resolve({
+          port,
+          close: () => new Promise((r) => {
+            for (const c of conns) { try { c.destroy(); } catch {} }
+            server.close(() => r());
+          })
+        });
+      });
+    });
+  }
+
+  function readOnceWithTimeout(sock, timeoutMs = 1500) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out reading leftover bytes')), timeoutMs);
+      sock.once('data', (buf) => {
+        clearTimeout(timer);
+        resolve(buf.toString('utf8'));
+      });
+      sock.once('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+  }
+
+  await runTest('connectOverHttpProxy buffers split HTTP headers and unshifts coalesced SSH banner bytes', async () => {
+    const srv = await withTcpServer((c) => {
+      c.once('data', () => {
+        c.write('HTTP/1.1 200 ');
+        setTimeout(() => {
+          c.write('Connection Established\r\nProxy-Agent: test\r\n\r\nSSH-2.0-OpenSSH_9.0\r\n');
+        }, 25);
+      });
+    });
+    try {
+      const sock = await Transport.connectOverHttpProxy(
+        { host: '127.0.0.1', port: srv.port },
+        'target.internal',
+        22,
+        { timeoutMs: 2000 }
+      );
+      const banner = await readOnceWithTimeout(sock);
+      sock.destroy();
+      assert.strictEqual(banner, 'SSH-2.0-OpenSSH_9.0\r\n');
+    } finally {
+      await srv.close();
+    }
+  });
+
+  await runTest('connectOverHttpProxy rejects on premature close and timeout', async () => {
+    const closingSrv = await withTcpServer((c) => c.destroy());
+    try {
+      await assert.rejects(
+        () => Transport.connectOverHttpProxy({ host: '127.0.0.1', port: closingSrv.port }, 'target.internal', 22, { timeoutMs: 1000 }),
+        /closed|ended|ECONNRESET/i
+      );
+    } finally {
+      await closingSrv.close();
+    }
+
+    const hangingSrv = await withTcpServer(() => {});
+    try {
+      await assert.rejects(
+        () => Transport.connectOverHttpProxy({ host: '127.0.0.1', port: hangingSrv.port }, 'target.internal', 22, { timeoutMs: 150 }),
+        /timed out/i
+      );
+    } finally {
+      await hangingSrv.close();
+    }
+  });
+
+  await runTest('connectOverSocks5Proxy buffers split handshake/auth/connect packets and unshifts coalesced SSH banner bytes', async () => {
+    const srv = await withTcpServer((c) => {
+      let step = 0;
+      c.on('data', () => {
+        step += 1;
+        if (step === 1) {
+          c.write(Buffer.from([0x05]));
+          setTimeout(() => c.write(Buffer.from([0x02])), 15);
+        } else if (step === 2) {
+          c.write(Buffer.from([0x01]));
+          setTimeout(() => c.write(Buffer.from([0x00])), 15);
+        } else if (step === 3) {
+          c.write(Buffer.from([0x05, 0x00, 0x00, 0x01]));
+          setTimeout(() => {
+            c.write(Buffer.concat([
+              Buffer.from([127, 0, 0, 1, 0, 22]),
+              Buffer.from('SSH-2.0-SocksTest\r\n', 'utf8')
+            ]));
+          }, 15);
+        }
+      });
+    });
+    try {
+      const sock = await Transport.connectOverSocks5Proxy(
+        { host: '127.0.0.1', port: srv.port, login: 'ops', password: 'pw' },
+        '10.0.0.5',
+        22,
+        { timeoutMs: 2000 }
+      );
+      const banner = await readOnceWithTimeout(sock);
+      sock.destroy();
+      assert.strictEqual(banner, 'SSH-2.0-SocksTest\r\n');
+    } finally {
+      await srv.close();
+    }
+  });
+
+  await runTest('connectOverSocks5Proxy rejects on premature close and timeout', async () => {
+    const closingSrv = await withTcpServer((c) => c.destroy());
+    try {
+      await assert.rejects(
+        () => Transport.connectOverSocks5Proxy({ host: '127.0.0.1', port: closingSrv.port }, '10.0.0.5', 22, { timeoutMs: 1000 }),
+        /closed|ended|ECONNRESET/i
+      );
+    } finally {
+      await closingSrv.close();
+    }
+
+    const hangingSrv = await withTcpServer(() => {});
+    try {
+      await assert.rejects(
+        () => Transport.connectOverSocks5Proxy({ host: '127.0.0.1', port: hangingSrv.port }, '10.0.0.5', 22, { timeoutMs: 150 }),
+        /timed out/i
+      );
+    } finally {
+      await hangingSrv.close();
+    }
+  });
+
+  await runTest('forwardThroughSshJump rejects if jump client closes before ready', async () => {
+    const jumpClients = [];
+    const closingClientFactory = () => {
+      const client = new EventEmitter();
+      client.connect = () => setImmediate(() => client.emit('close'));
+      client.end = () => {};
+      return client;
+    };
+    await assert.rejects(
+      () => Transport.forwardThroughSshJump({
+        jumpNode: { host: 'bastion1', port: 22 },
+        targetHost: '10.0.0.9',
+        targetPort: 22,
+        jumpClients,
+        createSshClient: closingClientFactory,
+        buildSshConnectOpts: (node) => ({ host: node.host, port: node.port })
+      }),
+      /closed before ready/i
+    );
   });
 
   console.log(`\nResults: ${passed} passed, ${failed} failed`);
