@@ -70,7 +70,11 @@ export default [
         NovaXHighlight: 'readonly',
         NovaXSubnetCalc: 'readonly',
         NovaXMultiPing: 'readonly',
-        NovaXVaultUtils: 'readonly'
+        NovaXVaultUtils: 'readonly',
+        NovaXDialogs: 'readonly',
+        NovaXTunnelsUi: 'readonly',
+        NovaXNetToolsUi: 'readonly',
+        NovaXHighlightUi: 'readonly'
       }
     },
     rules: bugCatcherRules
