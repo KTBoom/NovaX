@@ -4,6 +4,32 @@ All notable changes to **NovaX** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-12-25
+
+### Added
+- **Dark Confirm Modal & Non-Blocking Toast Stack**: Replaced all native `window.alert` / `window.confirm` dialogs with a dark Promise-queued `#confirm-modal` (capture-phase `Escape`, backdrop click, focus-Cancel safety on destructive actions) and `#toast-container` notification stack.
+- **ESLint Bug-Catcher & CI Smoke Job**: Added `eslint.config.mjs` (`no-undef`, `no-alert`, and bug-catcher rules) plus a parallel `Lint & Smoke Test (Windows)` job in `.github/workflows/ci.yml`.
+- **Expanded Regression Test Suites**: Added `scripts/test-main-security.js` (14 tests) and `scripts/test-stability-utils.js` (7 tests) alongside expanded `test-ssh-transport.js` and `test-vault-lock.js` coverage.
+
+### Changed
+- **Electron 45 Runtime Upgrade**: Upgraded Electron from `^35.0.0` to `^45.8.2` and resolved safe `npm audit` vulnerabilities.
+- **Modular Architecture (`src/main/` & `src/renderer/modules/`)**: Extracted 6 Main Process domains (`importers.js`, `monitor.js`, `net-tools.js`, `sftp.js`, `ssh-keys.js`, `tunnels.js`) and 4 Renderer UI domains (`dialogs.js`, `tunnels-ui.js`, `net-tools-ui.js`, `highlight-ui.js`), reducing `src/main.js` and `src/renderer/renderer.js` by ~4,300 lines combined.
+- **Streaming Terminal Logs & Editor Cap**: Switched terminal session logging to persistent per-tab `WriteStream` writers (`src/stability-utils.js`) and capped built-in text editor reads at 5 MB.
+- **Input Modal Polish**: Hardened `askInputModal` with `Escape` key dismissal, backdrop click close, focus restoration, and proper modal stacking (`z-index: 4900`).
+
+### Security
+- **Electron Sandbox & Permission Hardening**: Enabled renderer `sandbox: true`, denied default Chromium session permissions (`setPermissionCheckHandler` / `setPermissionRequestHandler`, permitting only `clipboard-sanitized-write`), and blocked `will-attach-webview`.
+- **SFTP Download Folder Zip-Slip Protection**: Added `sanitizeDownloadFolderName` and `resolveSafeChildPath` to reject remote path traversal segments (`/`, `\`, `:`, `\0`, `..`) in `sftp:downloadFolder`.
+- **Renderer HTML Escaping**: Escaped `req.host` / `req.port` in the SSH Host Key verification banner, escaped remote `item.perms` in the Full SFTP Pane, and validated custom icon `data:image/` URLs (`isSafeImageDataUrl`).
+- **HTTP Proxy CRLF Injection Protection**: Rejected CRLF/whitespace in `targetHost` and out-of-range `targetPort` before opening HTTP proxy sockets in `src/ssh-transport.js`.
+- **External Editor IPC Hardening**: Enforced reading `defaultTextEditor` from Main Process settings in `sftp:editExternal` instead of trusting IPC arguments.
+- **Atomic Windows Secret Clipboard & Vault Export Hardening**: Fixed Windows secret clipboard exclusion (`CanIncludeInClipboardHistory = 0`, `CanUploadToCloudClipboard = 0`) via atomic PowerShell `-STA` `DataObject` with Base64 stdin (`src/clipboard-utils.js`), locked `credentials:exportFile`, added throttling on set/remove Master Password, and sanitized `sessions:exportFile`.
+
+### Fixed
+- Fixed `app.whenReady()` scope ReferenceErrors (`loadTunnels`, `getTunnelRuntimeSnapshot`, `openSafeExternalUrl`) and routed `sshKeys:deploy` through `resolveSshTransport` (Proxy + Jump Hosts).
+- Fixed `Ctrl+K` Command Palette ReferenceErrors (`openQuickLocal`, `openTermColorsModal`).
+- Hardened HTTP/SOCKS5 proxy handshakes (`readable` + `unshift` + timeouts), stateful Telnet IAC parser, reconnect race guards, Telnet `exitCode: 0`, recursive SFTP directory deletion, external edit temp-file cleanup, and auto-expiring SSH Host Key prompt registry.
+
 ## [0.4.1] - 2026-12-24
 
 ### Changed
