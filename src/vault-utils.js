@@ -35,6 +35,33 @@ function verifyMasterPassword(password, meta) {
   return candidate;
 }
 
+function verifyMasterPasswordThrottled(password, meta, throttler) {
+  if (throttler) {
+    const gate = throttler.check();
+    if (!gate.allowed) {
+      return {
+        ok: false,
+        throttled: true,
+        retryAfterSec: gate.retryAfterSec,
+        error: `Too many failed attempts. Please wait ${gate.retryAfterSec}s before trying again.`
+      };
+    }
+  }
+  const key = verifyMasterPassword(password, meta);
+  if (!key) {
+    const failInfo = throttler ? throttler.recordFailure() : { retryAfterSec: 0 };
+    const extra = failInfo.retryAfterSec > 0 ? ` Try again in ${failInfo.retryAfterSec}s.` : '';
+    return {
+      ok: false,
+      throttled: false,
+      retryAfterSec: failInfo.retryAfterSec,
+      error: `Incorrect Master Password.${extra}`
+    };
+  }
+  if (throttler) throttler.reset();
+  return { ok: true, key };
+}
+
 function createUnlockThrottler({ freeAttempts = 2, baseDelayMs = 2000, maxDelayMs = 30000, nowFn = () => Date.now() } = {}) {
   let failedCount = 0;
   let blockedUntil = 0;
@@ -418,11 +445,16 @@ function migrateSessionPasswordsToVault(sessions, credentials) {
   return { sessions: nextSessions, credentials: nextCreds, changed, credsChanged };
 }
 
+function sanitizeSessionsForExport(sessions) {
+  return (Array.isArray(sessions) ? sessions : []).map((s) => stripSessionSecrets(s));
+}
+
 module.exports = {
   STRONG_MASTER_KDF,
   deriveMasterKey,
   computeVerifierHash,
   verifyMasterPassword,
+  verifyMasterPasswordThrottled,
   createUnlockThrottler,
   getPortableVaultKey,
   encryptJson,
@@ -434,6 +466,7 @@ module.exports = {
   encryptSecretString,
   decryptSecretString,
   stripSessionSecrets,
+  sanitizeSessionsForExport,
   hasSessionSecrets,
   protectSessionSecrets,
   unprotectSessionSecrets,

@@ -178,5 +178,82 @@ test('migrateSessionPasswordsToVault strips password from credentialId sessions 
   assert.strictEqual(migratedPw.password, 'InlineOnlyPassword');
 });
 
+test('verifyMasterPasswordThrottled enforces cooldown across repeated wrong attempts and resets on valid unlock', () => {
+  let fakeNow = 50000;
+  const throttler = Vault.createUnlockThrottler({ freeAttempts: 2, baseDelayMs: 2000, maxDelayMs: 30000, nowFn: () => fakeNow });
+  const strongKey = Vault.deriveMasterKey('CorrectMaster!42', saltHex, Vault.STRONG_MASTER_KDF);
+  const strongMeta = {
+    enabled: true,
+    salt: saltHex,
+    kdf: Vault.STRONG_MASTER_KDF,
+    verifierHash: Vault.computeVerifierHash(strongKey)
+  };
+
+  const r1 = Vault.verifyMasterPasswordThrottled('wrong1', strongMeta, throttler);
+  assert.strictEqual(r1.ok, false);
+  assert.strictEqual(r1.retryAfterSec, 0);
+
+  const r2 = Vault.verifyMasterPasswordThrottled('wrong2', strongMeta, throttler);
+  assert.strictEqual(r2.ok, false);
+  assert.strictEqual(r2.retryAfterSec, 0);
+
+  const r3 = Vault.verifyMasterPasswordThrottled('wrong3', strongMeta, throttler);
+  assert.strictEqual(r3.ok, false);
+  assert.strictEqual(r3.retryAfterSec, 2);
+
+  // Even the correct password must be blocked while cooldown is active
+  const blocked = Vault.verifyMasterPasswordThrottled('CorrectMaster!42', strongMeta, throttler);
+  assert.strictEqual(blocked.ok, false);
+  assert.strictEqual(blocked.throttled, true);
+  assert.strictEqual(blocked.retryAfterSec, 2);
+  assert.strictEqual(blocked.key, undefined);
+
+  // After cooldown expires, correct password succeeds and resets failedCount
+  fakeNow += 2000;
+  const okRes = Vault.verifyMasterPasswordThrottled('CorrectMaster!42', strongMeta, throttler);
+  assert.strictEqual(okRes.ok, true);
+  assert.ok(Buffer.isBuffer(okRes.key) && okRes.key.length === 32);
+  assert.strictEqual(throttler.getState().failedCount, 0);
+});
+
+test('sanitizeSessionsForExport strips passphrase, proxy password, jumpHost secrets, and runtime flags while keeping session metadata', () => {
+  const input = [
+    {
+      id: 's-exp-1',
+      name: 'EdgeRouter',
+      host: '10.1.2.3',
+      port: 22,
+      username: 'netops',
+      folder: 'Prod/Core',
+      credentialId: 'cred-42',
+      privateKeyPath: 'C:\\keys\\id_ed25519',
+      password: 'PlainPassword!',
+      passphrase: 'KeyPassphrase!',
+      hasLockedSecret: true,
+      proxy: { type: 'http', host: 'p.corp', port: 8080, login: 'u', password: 'px' },
+      jumpHosts: [{ host: 'j1', port: 22, username: 'ops', password: 'jp', passphrase: 'jpp' }]
+    }
+  ];
+
+  const out = Vault.sanitizeSessionsForExport(input);
+  assert.strictEqual(out.length, 1);
+  const s = out[0];
+  assert.strictEqual('password' in s, false);
+  assert.strictEqual('passphrase' in s, false);
+  assert.strictEqual('hasLockedSecret' in s, false);
+  assert.strictEqual('password' in s.proxy, false);
+  assert.strictEqual('password' in s.jumpHosts[0], false);
+  assert.strictEqual('passphrase' in s.jumpHosts[0], false);
+
+  assert.strictEqual(s.id, 's-exp-1');
+  assert.strictEqual(s.host, '10.1.2.3');
+  assert.strictEqual(s.credentialId, 'cred-42');
+  assert.strictEqual(s.privateKeyPath, 'C:\\keys\\id_ed25519');
+  assert.strictEqual(s.proxy.host, 'p.corp');
+  assert.strictEqual(s.proxy.login, 'u');
+  assert.strictEqual(s.jumpHosts[0].host, 'j1');
+  assert.strictEqual(s.jumpHosts[0].username, 'ops');
+});
+
 console.log(`\nResults: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

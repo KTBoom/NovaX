@@ -6201,10 +6201,21 @@ function setupEvents() {
     renderVaultUi();
   });
   document.getElementById('btn-cred-export')?.addEventListener('click', async () => {
-    const res = await window.mobaApi.credentials.exportFile();
-    if (res?.ok && els.statusText) {
-      els.statusText.textContent = `Exported ${res.count} vault entries to ${res.filePath}.`;
+    const doExport = async () => {
+      const res = await window.mobaApi.credentials.exportFile();
+      if (res?.ok && els.statusText) {
+        els.statusText.textContent = `Exported ${res.count} vault entries to ${res.filePath}.`;
+      } else if (res?.locked) {
+        openMasterPassModal('unlock', () => { doExport(); });
+      } else if (res?.error) {
+        window.alert(res.error);
+      }
+    };
+    if (isVaultLocked()) {
+      openMasterPassModal('unlock', () => { doExport(); });
+      return;
     }
+    await doExport();
   });
   document.getElementById('btn-cred-import')?.addEventListener('click', async () => {
     const doImport = async () => {

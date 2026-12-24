@@ -55,6 +55,7 @@ jobs:
           node scripts/test-vault-lock.js
           node scripts/test-ssh-transport.js
           node scripts/test-vault-entry-utils.js
+          node scripts/test-main-security.js
 
       - name: Install dependencies
         run: npm ci

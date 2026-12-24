@@ -37,3 +37,6 @@ jobs:
 
       - name: Run Vault Entry Utils tests
         run: node scripts/test-vault-entry-utils.js
+
+      - name: Run Main Security & Integrity tests
+        run: node scripts/test-main-security.js
