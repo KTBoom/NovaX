@@ -121,13 +121,6 @@ const els = {
   fieldPassword: document.getElementById('field-password'),
   // Credentials Modal elements
   credentialsModal: document.getElementById('credentials-modal'),
-  credTbody: document.getElementById('cred-tbody'),
-  credInlineForm: document.getElementById('cred-inline-form'),
-  credEditId: document.getElementById('cred-edit-id'),
-  credEditName: document.getElementById('cred-edit-name'),
-  credEditUser: document.getElementById('cred-edit-user'),
-  credEditPass: document.getElementById('cred-edit-pass'),
-  btnCredShow: document.getElementById('btn-cred-show'),
   fieldKeypath: document.getElementById('field-keypath'),
   fieldBrowserType: document.getElementById('field-browser-type'),
   fieldStartupCmd: document.getElementById('field-startup-cmd'),
@@ -5562,10 +5555,6 @@ function setupEvents() {
   document.getElementById('btn-set-open-creds')?.addEventListener('click', () => {
     closeSettingsModal();
     openCredentialsModal('credential');
-  });
-  document.getElementById('btn-set-edit-presets')?.addEventListener('click', () => {
-    closeSettingsModal();
-    openPresetsModal();
   });
   document.getElementById('btn-presets-close')?.addEventListener('click', closePresetsModal);
   document.getElementById('btn-presets-ok')?.addEventListener('click', closePresetsModal);

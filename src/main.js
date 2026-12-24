@@ -2581,7 +2581,8 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      sandbox: true
     }
   });
   if (appIcon && !appIcon.isEmpty() && process.platform === 'win32') {
@@ -2613,7 +2614,7 @@ function createWindow() {
       try {
         await new Promise((r) => setTimeout(r, 1200));
         const summary = await mainWindow.webContents.executeJavaScript(
-          '({ title: document.title, sessions: document.querySelectorAll(".session-item").length, wizardTypes: document.querySelectorAll(".wiz-type-btn").length, panes: document.querySelectorAll(".terminal-pane").length, hasTunnelModal: Boolean(document.getElementById("tunnel-modal")), hasScannerModal: Boolean(document.getElementById("scanner-modal")), hasContextMenu: Boolean(document.getElementById("context-menu")), hasTerminal: typeof window.Terminal === "function" })'
+          '({ title: document.title, sessions: document.querySelectorAll(".session-item").length, wizardTypes: document.querySelectorAll(".wiz-type-btn").length, panes: document.querySelectorAll(".terminal-pane").length, hasTunnelsModal: Boolean(document.getElementById("tunnels-modal")), hasNetToolsModal: Boolean(document.getElementById("net-tools-modal")), hasVaultModal: Boolean(document.getElementById("credentials-modal")), hasHighlightModal: Boolean(document.getElementById("highlight-modal")), hasContextMenu: Boolean(document.getElementById("context-menu")), hasTerminal: typeof window.Terminal === "function" })'
         );
         if (process.env.CAPTURE_PATH) {
           const img = await mainWindow.webContents.capturePage();

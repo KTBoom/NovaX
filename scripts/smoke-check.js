@@ -39,7 +39,7 @@ try {
     cmd = copiedExe;
     args = ['--smoke-test'];
   } else {
-    cmd = path.join(__dirname, '..', 'node_modules', '.bin', 'electron.cmd');
+    cmd = require('electron');
     args = ['.', '--smoke-test'];
     env.NOVAX_PORTABLE_DIR = testDir;
   }
@@ -47,7 +47,7 @@ try {
   const res = spawnSync(cmd, args, {
     cwd: targetExe ? testDir : path.join(__dirname, '..'),
     env,
-    shell: !targetExe,
+    shell: false,
     timeout: 60000
   });
 
@@ -81,7 +81,19 @@ try {
     hasEncryptedCreds
   }, null, 2));
 
-  if (res.status !== 0 || !report.hasTerminal || !iniExists || hasDataFolder || leakedPlaintext || !hasEnc1Tokens || !hasEncryptedCreds) {
+  if (
+    res.status !== 0
+    || !report.hasTerminal
+    || !report.hasTunnelsModal
+    || !report.hasNetToolsModal
+    || !report.hasVaultModal
+    || !report.hasHighlightModal
+    || !iniExists
+    || hasDataFolder
+    || leakedPlaintext
+    || !hasEnc1Tokens
+    || !hasEncryptedCreds
+  ) {
     process.exit(1);
   }
 } finally {

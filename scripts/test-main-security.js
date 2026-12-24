@@ -203,6 +203,23 @@ function extractIpcHandlerBlock(src, channel) {
     assert.deepStrictEqual(res, { ok: true, protected: false, fallback: true });
   });
 
+  await runTest('main.js BrowserWindow enables contextIsolation, disables nodeIntegration, and enables sandbox', () => {
+    const wpStart = mainSrc.indexOf('webPreferences:');
+    assert.ok(wpStart > 0, 'Expected webPreferences block in src/main.js');
+    const wpEnd = mainSrc.indexOf('}', wpStart);
+    const wpBlock = mainSrc.slice(wpStart, wpEnd + 1);
+    assert.ok(/contextIsolation:\s*true/.test(wpBlock), 'webPreferences must set contextIsolation: true');
+    assert.ok(/nodeIntegration:\s*false/.test(wpBlock), 'webPreferences must set nodeIntegration: false');
+    assert.ok(/sandbox:\s*true/.test(wpBlock), 'webPreferences must set sandbox: true');
+  });
+
+  await runTest('smoke-check.js launches Electron directly without shell: true (no DEP0190)', () => {
+    const smokeSrc = fs.readFileSync(path.join(__dirname, 'smoke-check.js'), 'utf8');
+    assert.ok(smokeSrc.includes("require('electron')"), 'smoke-check.js should resolve Electron binary via require("electron")');
+    assert.strictEqual(smokeSrc.includes('electron.cmd'), false, 'smoke-check.js must not invoke electron.cmd');
+    assert.strictEqual(/shell:\s*(!targetExe|true)/.test(smokeSrc), false, 'smoke-check.js must not pass shell: true with args');
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 })();
