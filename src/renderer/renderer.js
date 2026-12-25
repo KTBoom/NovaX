@@ -539,7 +539,7 @@ function hideContextMenu() {
   els.contextMenu.classList.add('hidden');
 }
 
-const { showConfirmModal, showToast, askInputModal } = window.NovaXDialogs.create({
+const { showConfirmModal, showToast, askInputModal, registerModalDismissHandlers } = window.NovaXDialogs.create({
   state,
   els,
   getTab
@@ -556,7 +556,9 @@ const {
   applyLockedVaultState,
   lockMasterVaultNow,
   openMasterPassModal,
+  closeMasterPassModal,
   openCredentialsModal,
+  closeCredentialsModal,
   renderSidebarVault,
   maybeSaveSessionPassword,
   copySecretWithAutoClear
@@ -575,7 +577,8 @@ const {
 
 const {
   initSshKeysEvents,
-  openSshKeysModal
+  openSshKeysModal,
+  closeSshKeysModal
 } = window.NovaXSshKeysUi.create({
   state,
   els,
@@ -586,9 +589,11 @@ const {
 
 const {
   initSnippetsEvents,
+  resolveSnippetVarsPrompt,
   runSnippet,
   renderSnippetsList,
-  openSnippetModal
+  openSnippetModal,
+  closeSnippetModal
 } = window.NovaXSnippetsUi.create({
   state,
   els,
@@ -605,7 +610,8 @@ const {
   hideFullSftpPane,
   mountFullSftpPane,
   refreshSftpPanel,
-  saveEditorFile
+  saveEditorFile,
+  closeEditorModal
 } = window.NovaXSftpUi.create({
   state,
   els,
@@ -621,8 +627,10 @@ const {
   handleExportSessions,
   handleImportSessions,
   openFolderModal,
+  closeFolderModal,
   renderSessions,
-  openBulkEditModal
+  openBulkEditModal,
+  closeBulkEditModal
 } = window.NovaXSessionTree.create({
   state,
   els,
@@ -681,6 +689,7 @@ const {
   toggleGlobalHighlight,
   setGlobalHighlightSet,
   openHighlightModal,
+  closeHighlightModal,
   initHighlightUiEvents
 } = window.NovaXHighlightUi.create({
   state,
@@ -1514,8 +1523,10 @@ const {
   initSettingsEvents,
   populateSessionSchemeSelect,
   openTermColorsModal,
+  closeTermColorsModal,
   handleHostKeyKeydown,
   openSettingsModal,
+  closeSettingsModal,
   hideMobaHintPopup
 } = window.NovaXSettingsUi.create({
   state,
@@ -1970,15 +1981,30 @@ function createTerminalTab(session, skipActivate = false) {
     return false;
   };
 
+  const formatOscTabTitle = (rawTitle, tabType) => {
+    const clean = String(rawTitle || '').trim();
+    if (!clean) return '';
+    if (tabType === 'local') {
+      const normalized = clean.replace(/^"+|"+$/g, '');
+      if (/(?:^|[\\/])powershell\.exe$/i.test(normalized)) return 'PowerShell';
+      if (/(?:^|[\\/])pwsh\.exe$/i.test(normalized)) return 'PowerShell 7';
+      if (/(?:^|[\\/])cmd\.exe$/i.test(normalized)) return 'Command Prompt';
+      if (/(?:^|[\\/])wsl\.exe$/i.test(normalized)) return 'WSL';
+    }
+    return clean;
+  };
+
   // Honor Lock terminal title setting on OSC title changes
   term.onTitleChange((oscTitle) => {
-    const clean = (oscTitle || '').trim();
+    const clean = formatOscTabTitle(oscTitle, tab.type);
     if (!clean || tab.sessionConfig?.lockTitle) return;
     tab.title = clean;
     renderTabs();
-    if (tab.id === state.activeTabId && els.panes[0]?.title) {
-      els.panes[0].title.textContent = `1. ${tab.title}`;
-    }
+    els.panes.forEach((pane, idx) => {
+      if (pane?.body && pane.body.contains(tab.hostEl) && pane.title) {
+        pane.title.textContent = `${idx + 1}. ${tab.title}`;
+      }
+    });
   });
 
   term.onData((data) => {
@@ -2736,6 +2762,27 @@ function setupEvents() {
   initSshKeysEvents();
   initSnippetsEvents();
   initSftpEvents();
+
+  registerModalDismissHandlers([
+    { id: 'icon-picker-modal', close: closeIconPickerModal },
+    { id: 'jumphost-modal', close: closeJumpHostsModal },
+    { id: 'term-colors-modal', close: closeTermColorsModal },
+    { id: 'tunnel-editor-modal', close: closeTunnelEditorModal },
+    { id: 'snippet-vars-modal', close: () => resolveSnippetVarsPrompt(null) },
+    { id: 'master-pass-modal', close: closeMasterPassModal },
+    { id: 'folder-modal', close: closeFolderModal },
+    { id: 'presets-modal', close: closePresetsModal },
+    { id: 'editor-modal', close: closeEditorModal },
+    { id: 'snippet-modal', close: closeSnippetModal },
+    { id: 'bulk-edit-modal', close: closeBulkEditModal },
+    { id: 'ssh-keys-modal', close: closeSshKeysModal },
+    { id: 'net-tools-modal', close: closeNetToolsModal },
+    { id: 'tunnels-modal', close: closeTunnelsModal },
+    { id: 'highlight-modal', close: closeHighlightModal },
+    { id: 'credentials-modal', close: closeCredentialsModal },
+    { id: 'settings-modal', close: closeSettingsModal },
+    { id: 'session-modal', close: closeSessionModal }
+  ]);
 
   document.getElementById('btn-new-session').addEventListener('click', openNewSsh);
   document.getElementById('btn-sftp-connect-ssh').addEventListener('click', openNewSsh);

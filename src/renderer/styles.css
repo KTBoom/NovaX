@@ -37,6 +37,29 @@ html, body {
   user-select: none;
 }
 
+*::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+*::-webkit-scrollbar-track {
+  background: #14161c;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: #333846;
+  border-radius: 5px;
+  border: 2px solid #14161c;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: #4b5563;
+}
+
+*::-webkit-scrollbar-corner {
+  background: #14161c;
+}
+
 .hidden {
   display: none !important;
 }
@@ -1218,8 +1241,8 @@ html, body {
 
 .find-bar {
   position: absolute;
-  top: 10px;
-  right: 16px;
+  top: 34px;
+  right: 20px;
   z-index: 30;
   display: flex;
   align-items: center;
@@ -1937,13 +1960,14 @@ html, body {
 .modal.icon-picker-modal {
   width: 560px;
   background: #141416;
-  border: 2px solid #dc2626;
+  border: 1px solid #3f3f46;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
 }
 
 .icon-picker-header {
-  background: #dc2626;
-  color: #fff;
-  border-bottom: none;
+  background: #1c1d22;
+  color: #f4f4f5;
+  border-bottom: 1px solid #2c2e38;
 }
 
 .icon-picker-header .mini-btn {
@@ -4192,7 +4216,8 @@ html, body {
 .modal.term-colors-dialog {
   width: 600px;
   background: #141416;
-  border: 2px solid #dc2626;
+  border: 1px solid #3f3f46;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
   overflow: visible;
 }
 
@@ -5747,7 +5772,7 @@ html, body {
 .net-sub-card { background: #14171f; border: 1px solid #2a2e3a; border-radius: 6px; padding: 7px 9px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .net-sub-card.highlight { border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.06); }
 .net-sub-lbl { font-size: 10.5px; color: #7c8aa0; text-transform: uppercase; letter-spacing: 0.4px; }
-.net-sub-val { font-family: Consolas, 'Cascadia Mono', monospace; font-size: 12px; color: #e2e8f0; word-break: break-all; }
+.net-sub-val { font-family: Consolas, 'Cascadia Mono', monospace; font-size: 11.5px; color: #e2e8f0; word-break: normal; overflow-wrap: break-word; }
 .net-sub-card.highlight .net-sub-val { color: #7dd3fc; font-weight: 700; }
 .net-sub-section { display: flex; flex-direction: column; gap: 6px; }
 .net-sub-sec-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #38bdf8; }

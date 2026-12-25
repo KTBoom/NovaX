@@ -140,9 +140,9 @@ async function runInteractiveSmokeSuite(webContents) {
       if (!(await waitFor(() => isHidden('term-colors-modal')))) {
         throw new Error('Terminal colors modal did not close');
       }
-      document.getElementById('btn-settings-close')?.click();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       if (!(await waitFor(() => isHidden('settings-modal')))) {
-        throw new Error('Settings modal did not close');
+        throw new Error('Settings modal did not close on Escape');
       }
     });
 
@@ -229,8 +229,9 @@ async function runInteractiveSmokeSuite(webContents) {
 
       openTool('tunnels');
       if (!(await waitFor(() => isVisible('tunnels-modal')))) throw new Error('Tunnels modal did not open');
-      document.getElementById('btn-tunnels-close')?.click();
-      if (!(await waitFor(() => isHidden('tunnels-modal')))) throw new Error('Tunnels modal did not close');
+      const tunBackdrop = document.getElementById('tunnels-modal');
+      tunBackdrop?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+      if (!(await waitFor(() => isHidden('tunnels-modal')))) throw new Error('Tunnels modal did not close on backdrop click');
 
       openTool('ssh-keys');
       if (!(await waitFor(() => isVisible('ssh-keys-modal')))) throw new Error('SSH Keys modal did not open');

@@ -216,7 +216,81 @@
       });
     }
 
-    return { showConfirmModal, showToast, askInputModal };
+    function registerModalDismissHandlers(entries = []) {
+      const priorityOverlayIds = [
+        'confirm-modal',
+        'input-modal',
+        'hostkey-modal',
+        'ask-save-pw-modal',
+        'cmd-palette-modal'
+      ];
+
+      const focusFirstControl = (modalEl) => {
+        if (!modalEl || modalEl.classList.contains('hidden')) return;
+        const dlg = modalEl.querySelector('.modal') || modalEl;
+        if (dlg.contains(document.activeElement)) return;
+        const focusable = dlg.querySelector(
+          'input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled), [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusable && typeof focusable.focus === 'function') {
+          try { focusable.focus({ preventScroll: true }); } catch {}
+        }
+      };
+
+      const restoreTerminalFocusIfIdle = () => {
+        const hasOpenModal = Boolean(document.querySelector('.modal-backdrop:not(.hidden)'));
+        if (!hasOpenModal) {
+          getTab(state.activeTabId)?.term?.focus();
+        }
+      };
+
+      for (const entry of entries) {
+        const modalEl = document.getElementById(entry.id);
+        if (!modalEl) continue;
+
+        if (entry.backdrop !== false && !modalEl.dataset.novaxBackdropBound) {
+          modalEl.dataset.novaxBackdropBound = '1';
+          modalEl.addEventListener('click', (e) => {
+            if (e.target === modalEl) {
+              entry.close();
+              restoreTerminalFocusIfIdle();
+            }
+          });
+        }
+
+        if (!modalEl.dataset.novaxFocusObserver) {
+          modalEl.dataset.novaxFocusObserver = '1';
+          let wasHidden = modalEl.classList.contains('hidden');
+          const observer = new MutationObserver(() => {
+            const isHiddenNow = modalEl.classList.contains('hidden');
+            if (wasHidden && !isHiddenNow) {
+              requestAnimationFrame(() => focusFirstControl(modalEl));
+            }
+            wasHidden = isHiddenNow;
+          });
+          observer.observe(modalEl, { attributes: true, attributeFilter: ['class'] });
+        }
+      }
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || e.defaultPrevented) return;
+        for (const pId of priorityOverlayIds) {
+          const el = document.getElementById(pId);
+          if (el && !el.classList.contains('hidden')) return;
+        }
+        for (const entry of entries) {
+          const modalEl = document.getElementById(entry.id);
+          if (modalEl && !modalEl.classList.contains('hidden')) {
+            e.preventDefault();
+            entry.close();
+            restoreTerminalFocusIfIdle();
+            return;
+          }
+        }
+      });
+    }
+
+    return { showConfirmModal, showToast, askInputModal, registerModalDismissHandlers };
   }
 
   global.NovaXDialogs = { create };
