@@ -74,7 +74,13 @@ export default [
         NovaXDialogs: 'readonly',
         NovaXTunnelsUi: 'readonly',
         NovaXNetToolsUi: 'readonly',
-        NovaXHighlightUi: 'readonly'
+        NovaXHighlightUi: 'readonly',
+        NovaXVaultUi: 'readonly',
+        NovaXSshKeysUi: 'readonly',
+        NovaXSnippetsUi: 'readonly',
+        NovaXSftpUi: 'readonly',
+        NovaXSettingsUi: 'readonly',
+        NovaXSessionTree: 'readonly'
       }
     },
     rules: bugCatcherRules

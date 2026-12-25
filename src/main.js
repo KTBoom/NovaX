@@ -1494,15 +1494,15 @@ function createWindow() {
     mainWindow.webContents.once('did-finish-load', async () => {
       try {
         await new Promise((r) => setTimeout(r, 1200));
-        const summary = await mainWindow.webContents.executeJavaScript(
-          '({ title: document.title, sessions: document.querySelectorAll(".session-item").length, wizardTypes: document.querySelectorAll(".wiz-type-btn").length, panes: document.querySelectorAll(".terminal-pane").length, hasTunnelsModal: Boolean(document.getElementById("tunnels-modal")), hasNetToolsModal: Boolean(document.getElementById("net-tools-modal")), hasVaultModal: Boolean(document.getElementById("credentials-modal")), hasHighlightModal: Boolean(document.getElementById("highlight-modal")), hasConfirmModal: Boolean(document.getElementById("confirm-modal")), hasToastContainer: Boolean(document.getElementById("toast-container")), hasContextMenu: Boolean(document.getElementById("context-menu")), hasTerminal: typeof window.Terminal === "function" })'
-        );
+        const { runInteractiveSmokeSuite } = require('./main/smoke-runner');
+        const { summary, interactive } = await runInteractiveSmokeSuite(mainWindow.webContents);
         if (process.env.CAPTURE_PATH) {
           const img = await mainWindow.webContents.capturePage();
           fs.writeFileSync(process.env.CAPTURE_PATH, img.toPNG());
         }
         const report = {
           ...summary,
+          interactive,
           errors,
           nodePtyLoaded: Boolean(nodePty),
           isPackaged: app.isPackaged,
@@ -1512,7 +1512,7 @@ function createWindow() {
           fs.writeFileSync(process.env.SMOKE_JSON, JSON.stringify(report, null, 2), 'utf8');
         }
         iniManager.flushSync(false);
-        app.exit(errors.length > 0 || !summary.hasTerminal ? 1 : 0);
+        app.exit(errors.length > 0 || !summary.hasTerminal || !interactive?.ok ? 1 : 0);
       } catch (err) {
         if (process.env.SMOKE_JSON) {
           fs.writeFileSync(process.env.SMOKE_JSON, JSON.stringify({ fatal: err.message, stack: err.stack, errors }, null, 2), 'utf8');

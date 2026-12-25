@@ -348,12 +348,18 @@ function extractIpcHandlerBlock(src, channel) {
     assert.ok(mainSrc.includes("on('will-attach-webview'"), 'main.js must block will-attach-webview');
   });
 
-  await runTest('renderer.js escapes host key banner, SFTP perms, and validates custom icon data URLs', () => {
-    const rendSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'renderer.js'), 'utf8');
-    assert.ok(rendSrc.includes('function isSafeImageDataUrl('), 'renderer.js must define isSafeImageDataUrl');
-    assert.strictEqual(rendSrc.includes('<b>${req.host}:${req.port}</b>'), false, 'Host key banner must escape req.host and req.port');
-    assert.ok(rendSrc.includes('escapeHtmlSafe(item.perms ||'), 'Full SFTP pane must escape item.perms');
-    assert.strictEqual(rendSrc.includes('src="${iconVal}"'), false, 'Custom icon src must be validated and escaped');
+  await runTest('renderer escapes host key banner, SFTP perms, and validates custom icon data URLs', () => {
+    const rendDir = path.join(__dirname, '..', 'src', 'renderer');
+    const modDir = path.join(rendDir, 'modules');
+    const rendFiles = [
+      path.join(rendDir, 'renderer.js'),
+      ...fs.readdirSync(modDir).filter((f) => f.endsWith('.js')).map((f) => path.join(modDir, f))
+    ];
+    const allRendSrc = rendFiles.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+    assert.ok(allRendSrc.includes('function isSafeImageDataUrl('), 'renderer must define isSafeImageDataUrl');
+    assert.strictEqual(allRendSrc.includes('<b>${req.host}:${req.port}</b>'), false, 'Host key banner must escape req.host and req.port');
+    assert.ok(allRendSrc.includes('escapeHtmlSafe(item.perms ||'), 'Full SFTP pane must escape item.perms');
+    assert.strictEqual(allRendSrc.includes('src="${iconVal}"'), false, 'Custom icon src must be validated and escaped');
   });
 
   console.log(`\nResults: ${passed} passed, ${failed} failed`);

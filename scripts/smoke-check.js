@@ -81,8 +81,17 @@ try {
     hasEncryptedCreds
   }, null, 2));
 
+  const interactiveOk = Boolean(report.interactive?.ok);
+  const noConsoleErrors = Array.isArray(report.errors) && report.errors.length === 0;
+
+  if (Array.isArray(report.interactive?.failures) && report.interactive.failures.length > 0) {
+    console.error('Interactive Smoke Failures:', report.interactive.failures);
+  }
+
   if (
     res.status !== 0
+    || !noConsoleErrors
+    || !interactiveOk
     || !report.hasTerminal
     || !report.hasTunnelsModal
     || !report.hasNetToolsModal
