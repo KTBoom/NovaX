@@ -838,37 +838,11 @@ function closeTerminal(tabId) {
   } catch {}
 }
 
-function buildLocalShellLaunch(shell, settings, baseEnv) {
-  const termEnv = { ...baseEnv };
-  if (settings.useWindowsPath === false) {
-    const sysRoot = process.env.SystemRoot || 'C:\\Windows';
-    termEnv.PATH = `${sysRoot}\\System32;${sysRoot};${sysRoot}\\System32\\Wbem;${sysRoot}\\System32\\WindowsPowerShell\\v1.0\\`;
-  }
-  const promptMode = settings.promptType || 'standard';
-  const lower = String(shell || '').toLowerCase();
-  let shellArgs = [];
-
-  if (lower.includes('powershell') || lower.includes('pwsh')) {
-    let psPromptFn;
-    if (promptMode === 'nosep') {
-      psPromptFn = 'function prompt { $e=[char]27; "$e[36m[$env:USERNAME.$env:COMPUTERNAME]$e[0m $e[33m$($executionContext.SessionState.Path.CurrentLocation)>$e[0m " }';
-    } else if (promptMode === 'standard') {
-      psPromptFn = 'function prompt { "`nPS $($executionContext.SessionState.Path.CurrentLocation)> " }';
-    } else {
-      psPromptFn = 'function prompt { $e=[char]27; $t=(Get-Date -Format "HH:mm:ss"); "`n$e[90m[$t]$e[0m $e[36m[$env:USERNAME.$env:COMPUTERNAME]$e[0m $e[33m$($executionContext.SessionState.Path.CurrentLocation)>$e[0m`n$e[32m> $e[0m" }';
-    }
-    shellArgs = ['-NoLogo', '-NoExit', '-Command', psPromptFn];
-  } else if (lower.includes('cmd')) {
-    if (promptMode === 'nosep') {
-      termEnv.PROMPT = '[%USERNAME%.%COMPUTERNAME%] $P$G ';
-    } else if (promptMode === 'standard') {
-      termEnv.PROMPT = '$_$P$G ';
-    } else {
-      termEnv.PROMPT = '$_[$T] [%USERNAME%.%COMPUTERNAME%] $P$G$_$G ';
-    }
-  }
-  return { shellArgs, termEnv };
-}
+const {
+  detectLocalShells,
+  buildLocalShellLaunch
+} = require('./main/local-shells');
+let cachedLocalShells = null;
 
 function openLocalTerminal({ tabId, shell = 'powershell.exe', cwd, cols = 100, rows = 30, startupCmd = '' }) {
   closeTerminal(tabId);
@@ -2534,6 +2508,13 @@ if (hasSingleInstanceLock) app.whenReady().then(() => {
     } finally {
       clearTimeout(timer);
     }
+  });
+
+  ipcMain.handle('shells:list', () => {
+    if (!cachedLocalShells) {
+      cachedLocalShells = detectLocalShells();
+    }
+    return cachedLocalShells;
   });
 
   ipcMain.on('ssh:hostKeyResponse', (_event, { requestId, decision }) => {

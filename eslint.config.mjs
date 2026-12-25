@@ -80,7 +80,8 @@ export default [
         NovaXSnippetsUi: 'readonly',
         NovaXSftpUi: 'readonly',
         NovaXSettingsUi: 'readonly',
-        NovaXSessionTree: 'readonly'
+        NovaXSessionTree: 'readonly',
+        NovaXShortcutsUi: 'readonly'
       }
     },
     rules: bugCatcherRules

@@ -154,7 +154,11 @@
 
       <div class="tabbar">
         <div id="tab-list" class="tab-list"></div>
-        <button id="btn-tab-add" class="tab-add" title="Start new local terminal tab (Ctrl+T)">+</button>
+        <div class="tab-add-group">
+          <button type="button" id="btn-tab-add" class="tab-add" title="Start new local terminal tab (Ctrl+T)">+</button>
+          <button type="button" id="btn-tab-add-menu" class="tab-add-caret" title="Choose local shell" aria-haspopup="menu" aria-expanded="false">&#9662;</button>
+          <div id="local-shell-popover" class="split-popover local-shell-popover hidden" role="menu" aria-label="Local Shells"></div>
+        </div>
         <div class="tabbar-spacer"></div>
         <button id="btn-highlight-quick" class="tabbar-find-btn tabbar-hl-btn" title="Keyword Highlighting (click to switch preset or toggle)">
           <span class="hl-dot"></span>
@@ -569,6 +573,7 @@
         <button type="button" id="btn-status-save-output" class="status-pill-btn save-out hidden" title="Save active terminal output to .log / .txt">Save Output</button>
         <span id="status-multiexec" class="badge hidden">MULTI-EXEC ON</span>
         <button type="button" id="btn-status-zoom" class="status-pill-btn status-zoom hidden" title="Terminal font size (Ctrl+Scroll / Ctrl+/- / Ctrl+0 or click to reset)">14px</button>
+        <button type="button" id="btn-status-shortcuts" class="status-pill-btn status-shortcuts-btn" title="Keyboard Shortcuts Cheatsheet (Ctrl+/)">?</button>
         <span id="status-size">Ready</span>
       </div>
     </footer>
@@ -2584,6 +2589,32 @@
     </div>
   </div>
 
+  <!-- Keyboard Shortcuts Cheatsheet Modal (Ctrl+/) -->
+  <div id="shortcuts-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shortcuts-modal-title">
+    <div class="modal shortcuts-modal">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-title-icon">&#9000;</span>
+          <h2 id="shortcuts-modal-title">Keyboard Shortcuts</h2>
+        </div>
+        <button type="button" id="btn-shortcuts-close" class="mini-btn" aria-label="Close">x</button>
+      </div>
+      <div class="modal-body shortcuts-body">
+        <div class="shortcuts-search-row">
+          <input type="text" id="shortcuts-search" placeholder="Filter shortcuts... (e.g. tab, zoom, find, multiexec)" autocomplete="off" spellcheck="false" />
+        </div>
+        <div id="shortcuts-grid" class="shortcuts-grid"></div>
+        <div id="shortcuts-empty" class="shortcuts-empty hidden">No matching keyboard shortcuts.</div>
+        <div class="modal-footer">
+          <span class="shortcuts-hint">Press <kbd class="sc-kbd">Ctrl</kbd>+<kbd class="sc-kbd">/</kbd> anytime to open this cheatsheet</span>
+          <div class="modal-btns">
+            <button type="button" id="btn-shortcuts-ok" class="moba-btn primary">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Non-blocking Toast Stack (replaces native window.alert) -->
   <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
 
@@ -2612,6 +2643,7 @@
   <script src="./modules/sftp-ui.js"></script>
   <script src="./modules/settings-ui.js"></script>
   <script src="./modules/session-tree.js"></script>
+  <script src="./modules/shortcuts-ui.js"></script>
   <script src="./renderer.js"></script>
 </body>
 </html>

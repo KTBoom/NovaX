@@ -23,6 +23,7 @@ const state = {
   credentials: [],
   tunnels: [],
   snippets: [],
+  localShells: [],
   highlightRuleSets: [],
   collapsedSnippetCats: new Set(),
   credStatus: { hasMasterPassword: false, unlocked: true },
@@ -676,6 +677,15 @@ const {
   openSshKeysModal: (...args) => openSshKeysModal(...args),
   openTunnelsModal: (...args) => openTunnelsModal(...args),
   createTerminalTab: (...args) => createTerminalTab(...args)
+});
+
+const {
+  initShortcutsEvents,
+  openShortcutsModal,
+  closeShortcutsModal,
+  toggleShortcutsModal
+} = window.NovaXShortcutsUi.create({
+  escapeHtmlSafe
 });
 
 const {
@@ -1720,7 +1730,7 @@ function createTerminalTab(session, skipActivate = false) {
       if (
         e.key === 'Tab'
         || (e.shiftKey && e.key === 'Insert')
-        || (!e.shiftKey && (k === 'w' || k === 't' || k === 'f' || k === 'b'))
+        || (!e.shiftKey && (k === 'w' || k === 't' || k === 'f' || k === 'b' || e.key === '/' || e.code === 'Slash'))
         || e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_' || e.key === '0'
         || e.code === 'NumpadAdd' || e.code === 'NumpadSubtract' || e.code === 'Numpad0'
       ) {
@@ -1989,6 +1999,7 @@ function createTerminalTab(session, skipActivate = false) {
       if (/(?:^|[\\/])powershell\.exe$/i.test(normalized)) return 'PowerShell';
       if (/(?:^|[\\/])pwsh\.exe$/i.test(normalized)) return 'PowerShell 7';
       if (/(?:^|[\\/])cmd\.exe$/i.test(normalized)) return 'Command Prompt';
+      if (/(?:^|[\\/])bash\.exe$/i.test(normalized) || /^MINGW(?:32|64):/i.test(normalized)) return 'Git Bash';
       if (/(?:^|[\\/])wsl\.exe$/i.test(normalized)) return 'WSL';
     }
     return clean;
@@ -2740,10 +2751,103 @@ function toggleSidebar(forceCollapsed) {
   fitAllVisible();
 }
 
+function getDetectedLocalShells() {
+  if (Array.isArray(state.localShells) && state.localShells.length > 0) {
+    return state.localShells;
+  }
+  return [
+    { id: 'powershell', name: 'Windows PowerShell', shortName: 'PowerShell', shell: 'powershell.exe', icon: 'powershell' },
+    { id: 'cmd', name: 'Command Prompt', shortName: 'Command Prompt', shell: 'cmd.exe', icon: 'cmd' }
+  ];
+}
+
+function populateLocalShellSelects() {
+  const shells = getDetectedLocalShells();
+  for (const id of ['set-default-shell', 'field-shell']) {
+    const sel = document.getElementById(id);
+    if (!sel) continue;
+    const prevVal = sel.value;
+    sel.innerHTML = '';
+    for (const s of shells) {
+      const opt = document.createElement('option');
+      opt.value = s.shell;
+      opt.textContent = s.name;
+      sel.appendChild(opt);
+    }
+    if (prevVal && shells.some((s) => String(s.shell).toLowerCase() === String(prevVal).toLowerCase())) {
+      sel.value = prevVal;
+    }
+  }
+}
+
+function openLocalShellTab(shellEntry) {
+  const entry = shellEntry || getDetectedLocalShells()[0];
+  return createTerminalTab({
+    type: 'local',
+    name: entry.shortName || entry.name || 'Local Shell',
+    shell: entry.shell || 'powershell.exe',
+    icon: entry.icon || 'terminal'
+  });
+}
+
 function openQuickLocal() {
-  const sh = state.settings?.defaultShell === 'cmd.exe' ? 'cmd.exe' : 'powershell.exe';
-  const tabLabel = sh === 'cmd.exe' ? 'Command Prompt' : 'Windows PowerShell';
-  return createTerminalTab({ type: 'local', name: tabLabel, shell: sh });
+  const shells = getDetectedLocalShells();
+  const configured = String(state.settings?.defaultShell || 'powershell.exe').trim().toLowerCase();
+  const match = shells.find((s) =>
+    String(s.shell || '').toLowerCase() === configured || String(s.id || '').toLowerCase() === configured
+  ) || shells[0];
+  return openLocalShellTab(match);
+}
+
+function closeLocalShellPopover() {
+  const pop = document.getElementById('local-shell-popover');
+  const caret = document.getElementById('btn-tab-add-menu');
+  pop?.classList.add('hidden');
+  caret?.classList.remove('open');
+  caret?.setAttribute('aria-expanded', 'false');
+}
+
+function renderLocalShellPopover() {
+  const pop = document.getElementById('local-shell-popover');
+  if (!pop) return;
+  const shells = getDetectedLocalShells();
+  const defShell = String(state.settings?.defaultShell || 'powershell.exe').trim().toLowerCase();
+  pop.innerHTML = '';
+  for (const entry of shells) {
+    const isDef = String(entry.shell || '').toLowerCase() === defShell || String(entry.id || '').toLowerCase() === defShell;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'split-opt local-shell-opt';
+    btn.setAttribute('role', 'menuitem');
+    btn.dataset.shellId = entry.id;
+    btn.innerHTML = `
+      <span class="local-shell-opt-left">
+        ${renderSessionIconHtml(entry.icon || 'terminal', 'local')}
+        <span>${escapeHtmlSafe(entry.name)}</span>
+      </span>
+      ${isDef ? '<span class="local-shell-def-badge">Default</span>' : ''}
+    `;
+    btn.addEventListener('click', () => {
+      closeLocalShellPopover();
+      openLocalShellTab(entry);
+    });
+    pop.appendChild(btn);
+  }
+}
+
+function toggleLocalShellPopover() {
+  const pop = document.getElementById('local-shell-popover');
+  const caret = document.getElementById('btn-tab-add-menu');
+  if (!pop || !caret) return;
+  const willOpen = pop.classList.contains('hidden');
+  if (willOpen) {
+    renderLocalShellPopover();
+    pop.classList.remove('hidden');
+    caret.classList.add('open');
+    caret.setAttribute('aria-expanded', 'true');
+  } else {
+    closeLocalShellPopover();
+  }
 }
 
 function setupEvents() {
@@ -2754,6 +2858,11 @@ function setupEvents() {
     if (!els.splitPopover.contains(e.target) && !document.getElementById('btn-toggle-split').contains(e.target)) {
       els.splitPopover.classList.add('hidden');
     }
+    const shellPop = document.getElementById('local-shell-popover');
+    const shellCaret = document.getElementById('btn-tab-add-menu');
+    if (shellPop && !shellPop.contains(e.target) && shellCaret && !shellCaret.contains(e.target)) {
+      closeLocalShellPopover();
+    }
   });
 
   initSessionTreeEvents();
@@ -2762,6 +2871,7 @@ function setupEvents() {
   initSshKeysEvents();
   initSnippetsEvents();
   initSftpEvents();
+  initShortcutsEvents();
 
   registerModalDismissHandlers([
     { id: 'icon-picker-modal', close: closeIconPickerModal },
@@ -2774,6 +2884,7 @@ function setupEvents() {
     { id: 'presets-modal', close: closePresetsModal },
     { id: 'editor-modal', close: closeEditorModal },
     { id: 'snippet-modal', close: closeSnippetModal },
+    { id: 'shortcuts-modal', close: closeShortcutsModal },
     { id: 'bulk-edit-modal', close: closeBulkEditModal },
     { id: 'ssh-keys-modal', close: closeSshKeysModal },
     { id: 'net-tools-modal', close: closeNetToolsModal },
@@ -2811,6 +2922,10 @@ function setupEvents() {
   document.getElementById('btn-presets-close')?.addEventListener('click', closePresetsModal);
   document.getElementById('btn-presets-ok')?.addEventListener('click', closePresetsModal);
   document.getElementById('btn-tab-add').addEventListener('click', openQuickLocal);
+  document.getElementById('btn-tab-add-menu')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleLocalShellPopover();
+  });
   document.getElementById('btn-welcome-new-session')?.addEventListener('click', openNewSsh);
   document.getElementById('btn-welcome-recover').addEventListener('click', async () => {
     const lastList = await window.mobaApi.sessions.getLast?.();
@@ -3256,6 +3371,10 @@ function setupEvents() {
       e.preventDefault();
       e.stopPropagation();
       toggleCommandPalette();
+    } else if (!e.shiftKey && (e.key === '/' || e.code === 'Slash')) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleShortcutsModal();
     } else if (!e.shiftKey && key === 's' && !els.editorModal.classList.contains('hidden')) {
       e.preventDefault();
       saveEditorFile();
@@ -3464,9 +3583,18 @@ function buildCommandPaletteItems() {
   }
 
   // 5. Built-in Actions
+  const detectedShellActions = getDetectedLocalShells().map((s) => ({
+    icon: '&#128421;',
+    title: `New Local Terminal: ${s.name}`,
+    sub: `Open local ${s.name} tab`,
+    keywords: `local terminal shell ${s.id} ${s.name} ${s.shortName || ''}`,
+    run: () => openLocalShellTab(s)
+  }));
   const actions = [
     { icon: '&#10133;', title: 'New Session...', sub: 'Open Session Settings wizard (SSH / Telnet / SFTP)', keywords: 'new session ssh telnet sftp', run: () => openSessionModal(null, 'ssh') },
-    { icon: '&#128421;', title: 'New Local Terminal', sub: 'Ctrl+T • Open local PowerShell/CMD tab', keywords: 'local terminal shell powershell cmd', run: () => openQuickLocal() },
+    { icon: '&#128421;', title: 'New Local Terminal', sub: 'Ctrl+T • Open default local shell tab', keywords: 'local terminal shell powershell cmd', run: () => openQuickLocal() },
+    ...detectedShellActions,
+    { icon: '&#9000;', title: 'Keyboard Shortcuts Cheatsheet', sub: 'Ctrl+/ • View all NovaX keyboard shortcuts', keywords: 'shortcuts hotkeys cheatsheet help keybindings', run: () => openShortcutsModal() },
     { icon: '&#128279;', title: 'Open SSH Tunneling Manager', sub: 'Manage Local (-L), Remote (-R), and SOCKS5 (-D) tunnels', keywords: 'tunnel tunneling port forward socks5', run: () => openTunnelsModal() },
     { icon: '&#128273;', title: 'Tools: SSH Keys (Generate & Deploy)', sub: 'Generate Ed25519/RSA/ECDSA keys and deploy to servers in 1 click', keywords: 'ssh key keygen ssh-copy-id deploy ed25519 rsa public key', run: () => openSshKeysModal('keys') },
     { icon: '&#128279;', title: 'New SSH Tunnel...', sub: 'Create a new SSH port forwarding tunnel', keywords: 'new tunnel create port forward', run: () => openTunnelEditorModal(null) },
@@ -3752,6 +3880,8 @@ async function init() {
   state.credentials = state.credStatus.unlocked ? await window.mobaApi.credentials.list() : [];
   state.tunnels = await window.mobaApi.tunnels.list();
   state.snippets = await window.mobaApi.snippets.list();
+  state.localShells = (await window.mobaApi.shells?.list?.()) || getDetectedLocalShells();
+  populateLocalShellSelects();
   state.highlightRuleSets = await window.mobaApi.highlights.list();
   invalidateHighlightCache();
   populateHighlightDropdowns();

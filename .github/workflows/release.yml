@@ -57,6 +57,7 @@ jobs:
           node scripts/test-vault-entry-utils.js
           node scripts/test-main-security.js
           node scripts/test-stability-utils.js
+          node scripts/test-local-shells.js
 
       - name: Install dependencies
         run: npm ci

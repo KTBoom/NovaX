@@ -179,6 +179,9 @@ contextBridge.exposeInMainWorld('mobaApi', {
     openFile: (tabId) => ipcRenderer.invoke('termLog:openFile', tabId),
     openFolder: () => ipcRenderer.invoke('termLog:openFolder')
   },
+  shells: {
+    list: () => ipcRenderer.invoke('shells:list')
+  },
   app: {
     exit: () => ipcRenderer.send('app:exit'),
     checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),

@@ -44,6 +44,9 @@ jobs:
       - name: Run Stability & Performance Utils tests
         run: node scripts/test-stability-utils.js
 
+      - name: Run Local Shells tests
+        run: node scripts/test-local-shells.js
+
   lint-and-smoke:
     name: Lint & Smoke Test (Windows)
     runs-on: windows-latest

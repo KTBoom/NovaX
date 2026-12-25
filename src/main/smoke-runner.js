@@ -262,6 +262,36 @@ async function runInteractiveSmokeSuite(webContents) {
       document.querySelector('.sidebar-tab[data-panel="sessions"]')?.click();
     });
 
+    // 8. Local Shells Split Picker + Keyboard Shortcuts Cheatsheet (Ctrl+/)
+    await runCheck('localShellsAndShortcuts', async () => {
+      document.getElementById('btn-tab-add-menu')?.click();
+      if (!(await waitFor(() => isVisible('local-shell-popover') && document.querySelectorAll('#local-shell-popover .local-shell-opt').length >= 2))) {
+        throw new Error('Local shell popover did not open with detected shells');
+      }
+      document.getElementById('btn-tab-add-menu')?.click();
+      if (!(await waitFor(() => isHidden('local-shell-popover')))) {
+        throw new Error('Local shell popover did not close on toggle');
+      }
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', code: 'Slash', ctrlKey: true, bubbles: true, cancelable: true }));
+      if (!(await waitFor(() => isVisible('shortcuts-modal') && document.querySelectorAll('#shortcuts-grid .shortcut-row').length >= 10))) {
+        throw new Error('Ctrl+/ did not open shortcuts cheatsheet modal');
+      }
+      const totalRows = document.querySelectorAll('#shortcuts-grid .shortcut-row').length;
+      const scSearch = document.getElementById('shortcuts-search');
+      if (!scSearch) throw new Error('Missing #shortcuts-search');
+      scSearch.value = 'Command Palette';
+      scSearch.dispatchEvent(new Event('input', { bubbles: true }));
+      const visibleRows = document.querySelectorAll('#shortcuts-grid .shortcut-row:not(.hidden)').length;
+      if (!(visibleRows >= 1 && visibleRows < totalRows)) {
+        throw new Error('Shortcuts search did not filter rows (visible=' + visibleRows + ', total=' + totalRows + ')');
+      }
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      if (!(await waitFor(() => isHidden('shortcuts-modal')))) {
+        throw new Error('Escape did not close shortcuts cheatsheet modal');
+      }
+    });
+
     return {
       summary,
       interactive: {

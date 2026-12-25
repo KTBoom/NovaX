@@ -564,7 +564,29 @@
       const setSshBanner = document.getElementById('set-ssh-banner');
       if (setHomeDir) setHomeDir.value = s.terminalHomeDir || '';
       if (setTextEditor) setTextEditor.value = s.defaultTextEditor || '<NovaX Text Editor>';
-      if (setShell) setShell.value = s.defaultShell || 'powershell.exe';
+      if (setShell) {
+        const shells = Array.isArray(state.localShells) && state.localShells.length
+          ? state.localShells
+          : [
+              { id: 'powershell', name: 'Windows PowerShell', shell: 'powershell.exe' },
+              { id: 'cmd', name: 'Command Prompt', shell: 'cmd.exe' }
+            ];
+        const savedShell = s.defaultShell || 'powershell.exe';
+        setShell.innerHTML = '';
+        for (const item of shells) {
+          const opt = document.createElement('option');
+          opt.value = item.shell;
+          opt.textContent = item.name;
+          setShell.appendChild(opt);
+        }
+        if (savedShell && !shells.some((item) => String(item.shell).toLowerCase() === String(savedShell).toLowerCase())) {
+          const customOpt = document.createElement('option');
+          customOpt.value = savedShell;
+          customOpt.textContent = savedShell;
+          setShell.appendChild(customOpt);
+        }
+        setShell.value = savedShell;
+      }
       if (setHlEnabled) setHlEnabled.checked = s.highlightEnabled !== false;
       populateSettingsHighlightSelect(s.activeHighlightSetId || '');
       if (setHlSet && s.activeHighlightSetId) setHlSet.value = s.activeHighlightSetId;
