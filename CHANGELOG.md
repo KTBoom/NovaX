@@ -4,6 +4,22 @@ All notable changes to **NovaX** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.3] - 2026-12-25
+
+### Added
+- **Auto-Detected Local Shell Picker (`[ + | ▾ ]` Split Button)**: Automatically detects installed Windows local shells (`Windows PowerShell`, `PowerShell 7`, `Command Prompt`, `Git Bash`, `WSL`) via fast zero-subprocess filesystem checks (`src/main/local-shells.js`, IPC `shells:list`). Added a Windows Terminal–style dropdown caret next to the `+` tab button, synced detected shells into Settings (`Default shell`), Session modal, and Command Palette (`Ctrl+K`), and added Git Bash launch arguments (`--login -i`).
+- **Keyboard Shortcuts Cheatsheet (`Ctrl+/`)**: Added a searchable 2-column `#shortcuts-modal` (`src/renderer/modules/shortcuts-ui.js`) accessible via `Ctrl+/` (guarded from xterm.js), Command Palette (`Ctrl+K`), and a `?` button on the Status Bar.
+- **Interactive E2E Smoke Test Suite**: Added `src/main/smoke-runner.js` executed during `npm run test:smoke` and packaged `SMOKE_EXE` CI verification, testing live interactions across Command Palette, Settings search, Terminal Colors, Input Modal, Toast stack, Highlight Manager, Vault/Master Password prompt, Session context menu + Confirm Modal, Tools modals, Bulk Edit, Snippets, Local Shell picker, and Shortcuts Cheatsheet.
+- **Local Shells Unit Tests**: Added `scripts/test-local-shells.js` and integrated it into CI and Release workflows.
+
+### Changed
+- **Renderer Modularization Phase 2**: Extracted 6 additional UI modules (`vault-ui.js`, `session-tree.js`, `settings-ui.js`, `sftp-ui.js`, `snippets-ui.js`, `ssh-keys-ui.js`) into `src/renderer/modules/`, reducing `src/renderer/renderer.js` from ~8,450 lines to ~3,500 lines.
+- **Unified Modal UX (`Escape`, Backdrop & Focus)**: Added `registerModalDismissHandlers()` in `src/renderer/modules/dialogs.js` covering all 19 modals with consistent topmost-first `Escape` dismissal, backdrop click close, automatic focus-into-modal, and focus restoration back to the active terminal.
+- **Dark Scrollbars & Visual Polish**: Styled dark-theme scrollbars globally (including xterm.js viewports and modals), replaced legacy red borders on Terminal Colors and Icon Picker modals with the standard dark modal border, aligned Highlight Manager's close button with `mini-btn`, moved `.find-bar` clear of split pane headers, shortened Local Shell OSC tab titles (`PowerShell`, `PowerShell 7`, `Command Prompt`, `Git Bash`, `WSL`), and prevented mid-IP line breaks in the Subnet Calculator.
+
+### Fixed
+- **Live Settings Search (`#cfg-search`)**: Wired the `#cfg-search` input listener to `filterSettings()` in `src/renderer/modules/settings-ui.js` so searching in Settings filters rows live.
+
 ## [0.4.2] - 2026-12-25
 
 ### Added
@@ -121,6 +137,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - 4-mode Split Terminal (Single, 2-Vertical, 2-Horizontal, 2x2 Quad Grid), MultiExec, Remote Monitoring bar, and customizable terminal color themes.
 - Single-file `NovaX.ini` portable storage with automatic AES-256-GCM credential encryption and optional Master Password (`scrypt` + `AES-256-GCM`).
 
+[0.4.3]: https://github.com/KTBoom/NovaX/releases/tag/v0.4.3
+[0.4.2]: https://github.com/KTBoom/NovaX/releases/tag/v0.4.2
 [0.4.1]: https://github.com/KTBoom/NovaX/releases/tag/v0.4.1
 [0.4.0]: https://github.com/KTBoom/NovaX/releases/tag/v0.4.0
 [0.3.1]: https://github.com/KTBoom/NovaX/releases/tag/v0.3.1
